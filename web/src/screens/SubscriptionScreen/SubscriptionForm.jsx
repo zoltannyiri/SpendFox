@@ -35,7 +35,34 @@ const categoryMeta = [
 const isActive = [
   { label: 'Aktív', value: true },
   { label: 'Inaktív', value: false }
-]
+];
+
+const visibilityOptions = [
+  { label: 'Privát', value: 'private' },
+  { label: 'Csak barátok', value: 'friends' },
+  { label: 'Publikus', value: 'public' },
+];
+
+const getTodayDate = () => {
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+
+  return `${year}-${month}-${day}`;
+};
+
+const defaultFormData = {
+  currency: 'HUF',
+  billing_cycle: 'monthly',
+  category: 'other',
+  start_date: getTodayDate(),
+  is_active: true,
+  is_shared: false,
+  trial_enabled: false,
+  visibility: 'private',
+  share_to_feed: false,
+};
 
 
 const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
@@ -132,11 +159,21 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
   const onSubmit = (data) => {
     setLoading(true);
     setShareMessage("");
+    const normalizedPayload = {
+      ...data,
+      user_id: profileId,
+      start_date: formatDateToLocalISO(data.start_date),
+      next_billing_date: isNextBillingDateDisabled ? null : formatDateToLocalISO(data.next_billing_date),
+      trial_end_date: data.trial_enabled ? formatDateToLocalISO(data.trial_end_date) : null,
+      is_shared: data.is_shared === true,
+      trial_enabled: data.trial_enabled === true,
+      share_to_feed: data.share_to_feed === true,
+      visibility: data.visibility || 'private',
+    };
+
     if (subscriptionId) {
       const payload = {
-        ...data,
-        start_date: formatDateToLocalISO(data.start_date), 
-        user_id: profileId
+        ...normalizedPayload,
       }
       axios.patch(import.meta.env.VITE_API_HOST + `/subscriptions/${subscriptionId}`, payload, {
         headers: {
@@ -146,8 +183,8 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
       })
         .then(async (response) => {
           const savedSubscriptionId = response.data.data.id;
-          await syncShareInvites(savedSubscriptionId, data.is_shared);
-          if (data.is_shared && selectedShareUserIds.length > 0) {
+          await syncShareInvites(savedSubscriptionId, normalizedPayload.is_shared);
+          if (normalizedPayload.is_shared && selectedShareUserIds.length > 0) {
             setShareMessage("A megosztási meghívók elküldve.");
           }
           if (onSuccess) {
@@ -166,7 +203,7 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
           setLoading(false);
         });
     } else {
-      axios.post(import.meta.env.VITE_API_HOST + `/subscriptions`, { ...data, user_id: profileId, start_date: formatDateToLocalISO(data.start_date)}, {
+      axios.post(import.meta.env.VITE_API_HOST + `/subscriptions`, normalizedPayload, {
         headers: {
           'Content-Type': 'application/json',
           ...authHeaders,
@@ -174,8 +211,8 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
       })
         .then(async (response) => {
           const savedSubscriptionId = response.data.data.id;
-          await syncShareInvites(savedSubscriptionId, data.is_shared);
-          if (data.is_shared && selectedShareUserIds.length > 0) {
+          await syncShareInvites(savedSubscriptionId, normalizedPayload.is_shared);
+          if (normalizedPayload.is_shared && selectedShareUserIds.length > 0) {
             setShareMessage("A megosztási meghívók elküldve.");
           }
           if (onSuccess) {
@@ -251,7 +288,7 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
       <div className="font-bold text-2xl text-black">
         {subscriptionId ? "Előfizetés szerkesztése" : "Új előfizetés hozzáadása"}
       </div>
-      <Form onSubmit={onSubmit} initialValues={formData} render={({ handleSubmit, values }) => (
+      <Form onSubmit={onSubmit} initialValues={{ ...defaultFormData, ...formData }} render={({ handleSubmit, values }) => (
         <form onSubmit={handleSubmit} className="p-fluid mt-10">
           <div className="grid grid-cols-1 md:grid-cols-10 gap-4 mb-5">
             <div className="md:col-span-10">
@@ -369,6 +406,16 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
             </div>
           </div>
 
+          <details className="mb-6 rounded-3xl border border-slate-200 bg-slate-50 p-4" open={Boolean(subscriptionId)}>
+            <summary className="cursor-pointer select-none text-base font-black text-slate-950">
+              További beállítások
+            </summary>
+            <div className="mt-4 rounded-2xl bg-white p-4">
+              <div className="text-sm font-bold text-slate-500">
+                Kezdő dátum, láthatóság, feed megosztás és közös előfizetés.
+              </div>
+            </div>
+
           <div className="grid grid-cols-1 md:grid-cols-10 gap-4 mb-5">
             <div className="md:col-span-10">
               <Field name="start_date" render={({ input }) => (
@@ -469,6 +516,54 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
             </div>
           </div>
 
+          <div className="grid grid-cols-1 md:grid-cols-10 gap-4 mb-5">
+            <div className="md:col-span-10">
+              <Field name="visibility" render={({ input }) => (
+                <div className="p-field p-fluid">
+                  <label htmlFor="visibility" className="block mb-2">Láthatóság</label>
+                  <span className="p-d-block">
+                    <Dropdown id="visibility"
+                              {...input}
+                              options={visibilityOptions}
+                              optionLabel="label"
+                              optionValue="value"
+                              onChange={(e) => {
+                                input.onChange(e.value);
+                              }}
+                              placeholder="Válassz láthatóságot" />
+                  </span>
+                  <div className="mt-2 text-sm text-gray-400">
+                    Ez határozza meg, hogy később ki láthatja ezt az előfizetést megosztásoknál.
+                  </div>
+                </div>
+              )} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-10 gap-4 mb-5">
+            <div className="md:col-span-10">
+              <Field name="share_to_feed" render={({ input }) => (
+                <div className="flex justify-between items-center rounded-2xl border border-slate-200 bg-white p-4">
+                  <label htmlFor="share_to_feed" className="mb-0">
+                    <div className="text-black font-bold">
+                      Megjelenhet a feedben
+                    </div>
+                    <div className="text-sm text-gray-400">
+                      Csak akkor kapnak róla aktivitást mások, ha ezt bekapcsolod.
+                    </div>
+                  </label>
+                  <span className="p-d-block mr-2">
+                    <InputSwitch id="share_to_feed"
+                              checked={input.value === true}
+                              onChange={(e) => {
+                                input.onChange(e.value);
+                              }} />
+                  </span>
+                </div>
+              )} />
+            </div>
+          </div>
+
           {values.is_shared && (
             <div className="grid grid-cols-1 md:grid-cols-10 gap-4 mb-5">
               <div className="md:col-span-10">
@@ -560,6 +655,32 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
               )} />
             </div>
           </div>
+
+          {values.trial_enabled && (
+            <div className="grid grid-cols-1 md:grid-cols-10 gap-4 mb-5">
+              <div className="md:col-span-10">
+                <Field name="trial_end_date" render={({ input }) => (
+                  <div className="p-field p-fluid">
+                    <label htmlFor="trial_end_date" className="block mb-2">Próbaidő vége</label>
+                    <span className="p-d-block">
+                      <Calendar id="trial_end_date"
+                                {...input}
+                                value={input.value ? new Date(input.value) : null}
+                                showIcon={true}
+                                locale="hu"
+                                dateFormat="yy-mm-dd"
+                                onChange={(e) => {
+                                  input.onChange(e.value);
+                                }}
+                                placeholder="Válassz dátumot" />
+                    </span>
+                  </div>
+                )} />
+              </div>
+            </div>
+          )}
+
+          </details>
 
           <div className="grid grid-cols-2 md:grid-cols-10 gap-5 items-center">
             <button 

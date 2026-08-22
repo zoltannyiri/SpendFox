@@ -379,7 +379,7 @@ const getAutoActivityBody = (type, subscription) => {
   return `Előfizettem erre: ${name}.`;
 };
 
-const createSubscriptionAutoActivity = async (userId, subscription, type) => {
+const createSubscriptionAutoActivity = async (userId, subscription, type, options = {}) => {
   try {
     const { data: user, error } = await getUserById(userId);
 
@@ -389,6 +389,7 @@ const createSubscriptionAutoActivity = async (userId, subscription, type) => {
 
     const settings = getAutoShareSettings(user);
     const shouldShare =
+      options.force === true ||
       (type === 'subscribed_subscription' && settings.subscription_created) ||
       (type === 'shared_subscription' && settings.shared_subscription_created) ||
       (type === 'cancelled_subscription' && settings.subscription_cancelled);

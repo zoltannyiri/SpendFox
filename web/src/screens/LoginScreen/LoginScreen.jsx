@@ -33,6 +33,9 @@ const LoginScreen = () => {
       
       console.log("Login successful:", response.data);
       localStorage.setItem("accessToken", response.data.data.session.access_token);
+      if (response.data.data.session.refresh_token) {
+        localStorage.setItem("refreshToken", response.data.data.session.refresh_token);
+      }
       
       await fetchProfile();
       navigate(location.pathname.startsWith("/subscription-share/") ? location.pathname : "/home");

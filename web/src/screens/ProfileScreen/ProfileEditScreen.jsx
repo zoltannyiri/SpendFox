@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { Avatar } from "primereact/avatar";
-import { FiArrowLeft, FiCheck, FiEye, FiGlobe, FiImage, FiLock, FiMapPin, FiUser } from "react-icons/fi";
+import { FiArrowLeft, FiArrowRight, FiCheck, FiEye, FiGlobe, FiImage, FiLock, FiMapPin, FiUser } from "react-icons/fi";
 
 import { useAuth } from "../../auth/UseAuth";
 import PageLoadingBar from "../../components/PageLoadingBar";
@@ -287,6 +287,19 @@ const ProfileEditScreen = () => {
             </div>
 
             <aside className="space-y-6">
+              <button
+                type="button"
+                onClick={() => navigate("/onboarding")}
+                className="flex w-full items-center justify-between rounded-3xl border border-blue-200 bg-blue-50 p-5 text-left transition hover:border-blue-300 hover:bg-blue-100"
+              >
+                <span>
+                  <span className="block font-black text-blue-950">Gyors beállítás újranyitása</span>
+                  <span className="mt-1 block text-sm text-blue-600">
+                    Alapdeviza, értesítések és több előfizetés gyors hozzáadása.
+                  </span>
+                </span>
+                <FiArrowRight className="shrink-0 text-blue-600" />
+              </button>
               <div className="rounded-3xl border border-slate-200 bg-slate-50 p-6">
                 <div className="flex items-center gap-3">
                   <FiEye className="text-xl text-blue-600" />

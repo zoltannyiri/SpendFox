@@ -96,6 +96,12 @@ const calculateNextBillingDate = (startDateValue, billingCycle) => {
   return nextDate ? formatDateOnly(nextDate) : undefined;
 };
 
+const normalizeSubscriptionVisibility = (value) => {
+  const allowedVisibilities = new Set(['private', 'friends', 'public']);
+
+  return allowedVisibilities.has(value) ? value : 'private';
+};
+
 const resolveNextBillingDate = ({
   nextBillingDate,
   startDate,
@@ -192,6 +198,8 @@ const createSubscription = async (req, res) => {
       category,
       trial_enabled,
       trial_end_date,
+      visibility,
+      share_to_feed,
     } = req.body;
 
     if (!start_date) {
@@ -225,6 +233,8 @@ const createSubscription = async (req, res) => {
       category,
       trial_enabled,
       trial_end_date,
+      visibility: normalizeSubscriptionVisibility(visibility),
+      share_to_feed: share_to_feed === true,
       logo_url: resolveBrandLogoUrl(name),
     };
 
@@ -235,7 +245,9 @@ const createSubscription = async (req, res) => {
     }
 
     const activityType = data?.is_shared ? 'shared_subscription' : 'subscribed_subscription';
-    createSubscriptionAutoActivity(data.user_id, data, activityType).catch((activityError) => {
+    createSubscriptionAutoActivity(data.user_id, data, activityType, {
+      force: data.share_to_feed === true,
+    }).catch((activityError) => {
       console.log('[feed] failed to create subscription activity', activityError);
     });
 
@@ -311,6 +323,116 @@ const inviteSubscriptionShare = async (req, res) => {
     return res.json({ data });
   } catch (err) {
     return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
+const createSubscriptionsBulk = async (req, res) => {
+  try {
+    const items = req.body?.subscriptions;
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'subscriptions must be a non-empty array' });
+    }
+
+    if (items.length > 20) {
+      return res.status(400).json({ error: 'A maximum of 20 subscriptions can be created at once' });
+    }
+
+    const allowedBillingCycles = new Set(['weekly', 'monthly', 'yearly']);
+    const userId = Number(req.auth.uid) || req.auth.uid;
+
+    for (const item of items) {
+      if (!String(item?.name || '').trim()) {
+        return res.status(400).json({ error: 'Every subscription requires a name' });
+      }
+
+      if (!Number.isFinite(Number(item?.price)) || Number(item.price) < 0) {
+        return res.status(400).json({ error: `Invalid price for ${item.name}` });
+      }
+
+      if (!item?.start_date) {
+        return res.status(400).json({ error: `start_date is required for ${item.name}` });
+      }
+
+      if (!allowedBillingCycles.has(item?.billing_cycle)) {
+        return res.status(400).json({ error: `Invalid billing cycle for ${item.name}` });
+      }
+    }
+
+    const preparedSubscriptions = await Promise.all(
+      items.map(async (item) => {
+        const currency = String(item.currency || 'HUF').toUpperCase();
+        const conversion = await buildPriceConversionFields(item.price, currency);
+
+        if (conversion.error) {
+          throw new Error(conversion.error.message);
+        }
+
+        return {
+          name: String(item.name).trim(),
+          price: Number(item.price),
+          currency,
+          ...conversion,
+          billing_cycle: item.billing_cycle,
+          is_shared: item.is_shared === true,
+          user_id: userId,
+          start_date: item.start_date,
+          next_billing_date: resolveNextBillingDate({
+            nextBillingDate: item.next_billing_date,
+            startDate: item.start_date,
+            billingCycle: item.billing_cycle,
+            trialEnabled: false,
+            trialEndDate: null,
+          }) || null,
+          is_active: true,
+          category: item.category || 'other',
+          trial_enabled: false,
+          trial_end_date: null,
+          visibility: normalizeSubscriptionVisibility(item.visibility),
+          share_to_feed: item.share_to_feed === true,
+          logo_url: resolveBrandLogoUrl(item.name),
+        };
+      })
+    );
+
+    const createdSubscriptions = [];
+
+    try {
+      for (const payload of preparedSubscriptions) {
+        const { data, error } = await createSubscriptionRecord(payload);
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        createdSubscriptions.push(data);
+      }
+    } catch (createError) {
+      await Promise.allSettled(
+        createdSubscriptions.map((subscription) =>
+          deleteSubscriptionRecord(String(subscription.id))
+        )
+      );
+      throw createError;
+    }
+
+    for (const subscription of createdSubscriptions) {
+      createSubscriptionAutoActivity(
+        subscription.user_id,
+        subscription,
+        'subscribed_subscription',
+        { force: subscription.share_to_feed === true }
+      ).catch((activityError) => {
+        console.log('[feed] failed to create onboarding subscription activity', activityError);
+      });
+    }
+
+    return res.status(201).json({
+      data: createdSubscriptions,
+      created_count: createdSubscriptions.length,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Unexpected error' });
   }
 };
 
@@ -570,6 +692,8 @@ const updateSubscription = async (req, res) => {
       category,
       trial_enabled,
       trial_end_date,
+      visibility,
+      share_to_feed,
     } = req.body;
 
     const { data: currentSubscription, error: getError } = await getSubscriptionById(id);
@@ -588,6 +712,8 @@ const updateSubscription = async (req, res) => {
     const resolvedPrice = price ?? currentSubscription.price;
     const resolvedCurrency = currency ?? currentSubscription.currency;
     const resolvedName = name ?? currentSubscription.name;
+    const resolvedVisibility =
+      visibility === undefined ? undefined : normalizeSubscriptionVisibility(visibility);
     const calculatedNextBillingDate = resolveNextBillingDate({
       nextBillingDate: next_billing_date,
       startDate: resolvedStartDate,
@@ -615,6 +741,8 @@ const updateSubscription = async (req, res) => {
       category,
       trial_enabled,
       trial_end_date,
+      visibility: resolvedVisibility,
+      share_to_feed,
       logo_url: resolveBrandLogoUrl(resolvedName),
     };
 
@@ -625,11 +753,15 @@ const updateSubscription = async (req, res) => {
     }
 
     if (currentSubscription.is_active !== false && data?.is_active === false) {
-      createSubscriptionAutoActivity(data.user_id, data, 'cancelled_subscription').catch((activityError) => {
+      createSubscriptionAutoActivity(data.user_id, data, 'cancelled_subscription', {
+        force: data.share_to_feed === true,
+      }).catch((activityError) => {
         console.log('[feed] failed to create subscription cancellation activity', activityError);
       });
     } else if (currentSubscription.is_shared !== true && data?.is_shared === true) {
-      createSubscriptionAutoActivity(data.user_id, data, 'shared_subscription').catch((activityError) => {
+      createSubscriptionAutoActivity(data.user_id, data, 'shared_subscription', {
+        force: data.share_to_feed === true,
+      }).catch((activityError) => {
         console.log('[feed] failed to create shared subscription activity', activityError);
       });
     }
@@ -644,6 +776,7 @@ module.exports = {
   getSubscriptions,
   getSubscription,
   createSubscription,
+  createSubscriptionsBulk,
   deleteSubscription,
   updateSubscription,
   refreshExchangeRates,

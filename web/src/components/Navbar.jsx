@@ -1,11 +1,12 @@
 import { FaAndroid } from "react-icons/fa";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 
 import AppLogo from "./AppLogo";
 import { useAuth } from "../auth/UseAuth";
 
 function Navbar() {
   const { user } = useAuth();
+  const { pathname } = useLocation();
   const profilePath = `/${user?.username || "profile"}`;
   const menuItems = {
     "Kezdőlap": "/home",
@@ -18,6 +19,10 @@ function Navbar() {
     e.preventDefault();
     const apkUrl = `${import.meta.env.VITE_BACKEND_VPS_API}/app-version/android/apk`;
     window.location.href = apkUrl;
+  }
+
+  if (pathname === "/onboarding") {
+    return null;
   }
 
 

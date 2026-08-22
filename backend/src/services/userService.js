@@ -209,6 +209,12 @@ const updateUserByUid = async (uid, payload) => {
         public_profile_enabled: payload.public_profile_enabled,
         profile_visibility: payload.profile_visibility,
         notification_settings: payload.notification_settings,
+        base_currency: payload.base_currency,
+        onboarding_completed: payload.onboarding_completed,
+        onboarding_completed_at:
+          payload.onboarding_completed === true
+            ? admin.firestore.FieldValue.serverTimestamp()
+            : undefined,
         updated_at: admin.firestore.FieldValue.serverTimestamp(),
       }).filter(([, value]) => value !== undefined)
     );

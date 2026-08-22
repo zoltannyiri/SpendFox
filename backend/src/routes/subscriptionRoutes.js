@@ -3,6 +3,7 @@ const {
 	getSubscriptions,
 	getSubscription,
 	createSubscription,
+	createSubscriptionsBulk,
 	updateSubscription,
 	deleteSubscription,
 	refreshExchangeRates,
@@ -23,6 +24,7 @@ const { requireAuth } = require('../middlewares/authMiddleware');
 const router = express.Router();
 
 router.get('/subscriptions', getSubscriptions);
+router.post('/subscriptions/bulk', requireAuth, createSubscriptionsBulk);
 router.post('/subscriptions/exchange-rates/refresh', requireAuth, refreshExchangeRates);
 router.get('/subscriptions/share-invites', requireAuth, getSubscriptionShareInvites);
 router.post('/subscriptions/share-invites/:inviteId/:action', requireAuth, respondToSubscriptionShare);

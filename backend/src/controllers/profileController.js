@@ -56,6 +56,49 @@ const updateProfile = async (req, res) => {
   }
 };
 
+const completeOnboarding = async (req, res) => {
+  try {
+    const { uid } = req.auth;
+    const { base_currency, notification_settings } = req.body;
+    const { data: currentUser, error: getError } = await getUserByUid(uid);
+
+    if (getError) {
+      return res.status(404).json({ error: getError.message });
+    }
+
+    const currency = String(base_currency || 'HUF').trim().toUpperCase();
+
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return res.status(400).json({ error: 'Invalid base currency' });
+    }
+
+    const currentSettings = currentUser.notification_settings || {};
+    const incomingSettings = notification_settings || {};
+    const mergedSettings = {
+      ...currentSettings,
+      ...incomingSettings,
+      feed_auto_share: {
+        ...(currentSettings.feed_auto_share || {}),
+        ...(incomingSettings.feed_auto_share || {}),
+      },
+    };
+
+    const { data, error } = await updateUserByUid(uid, {
+      base_currency: currency,
+      notification_settings: mergedSettings,
+      onboarding_completed: true,
+    });
+
+    if (error) {
+      return res.status(400).json({ error: error.message });
+    }
+
+    return res.json({ data });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
 const deleteProfile = async (req, res) => {
   try {
     const { uid } = req.auth;
@@ -74,5 +117,6 @@ const deleteProfile = async (req, res) => {
 module.exports = {
   getProfile,
   updateProfile,
+  completeOnboarding,
   deleteProfile,
 };

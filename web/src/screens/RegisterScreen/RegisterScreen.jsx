@@ -4,6 +4,7 @@ import axios from "axios";
 
 import AppLogo from "../../components/AppLogo";
 import PageLoadingBar from "../../components/PageLoadingBar";
+import { useAuth } from "../../auth/UseAuth";
 
 const normalizeUsername = (value) => value.trim().toLowerCase();
 const isValidUsername = (value) => /^[a-z][a-z0-9_]*$/.test(value);
@@ -18,6 +19,7 @@ const RegisterScreen = () => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const { fetchProfile } = useAuth();
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -68,7 +70,11 @@ const RegisterScreen = () => {
       const response = await axios.post(`${import.meta.env.VITE_API_HOST}/auth/register`, payload);
       console.log("Registration successful:", response.data);
       localStorage.setItem("accessToken", response.data.data.session.access_token);
-      navigate("/login");
+      if (response.data.data.session.refresh_token) {
+        localStorage.setItem("refreshToken", response.data.data.session.refresh_token);
+      }
+      await fetchProfile();
+      navigate("/onboarding", { replace: true });
     } catch (error) {
       console.error("Error during registration:", error.response?.data || error);
       setError(error.response?.data?.error || error.response || "Hiba történt a regisztráció során.");
