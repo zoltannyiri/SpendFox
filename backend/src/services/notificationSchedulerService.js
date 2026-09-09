@@ -2,6 +2,7 @@ const { db } = require('./firestoreClient');
 const { sendPushToUser } = require('./pushTokenService');
 const { sendEmail } = require('./emailService');
 const { sendAppUpdateNotifications } = require('./appUpdateNotificationService');
+const { getNextBillingDate } = require('./subscriptionReminderService');
 const { buildSubscriptionPushNotification } = require('../templates/notifications/subscriptionPushTemplate');
 const { buildSubscriptionEmail } = require('../templates/notifications/subscriptionEmailTemplate');
 
@@ -113,7 +114,7 @@ const buildDueReminderEvents = ({ subscription, today, reminderDays }) =>
   [
     {
       reminderType: 'billing',
-      targetDate: parseDateOnly(subscription.next_billing_date),
+      targetDate: getNextBillingDate(subscription, today),
     },
     subscription.trial_enabled && subscription.trial_end_date
       ? {

@@ -85,44 +85,51 @@ const getNextBillingDate = (subscription, today = startOfDay(new Date())) => {
     return null;
   }
 
-  let candidate = startOfDay(sourceDate);
+  const source = startOfDay(sourceDate);
+  let candidate = source;
+  const originalDay = source.getDate();
 
-  if (subscription.billing_cycle === 'monthly') {
-    const paymentDay = candidate.getDate();
-    candidate = createDateWithClampedDay(today.getFullYear(), today.getMonth(), paymentDay);
+  if (candidate < today) {
+    if (subscription.billing_cycle === 'monthly') {
+      let iteration = 0;
 
-    if (candidate < today) {
-      candidate = createDateWithClampedDay(
-        today.getFullYear(),
-        today.getMonth() + 1,
-        paymentDay
-      );
+      while (candidate < today) {
+        iteration += 1;
+        candidate = createDateWithClampedDay(
+          source.getFullYear(),
+          source.getMonth() + iteration,
+          originalDay
+        );
+      }
+
+      return candidate;
     }
 
-    return candidate;
-  }
+    if (subscription.billing_cycle === 'yearly') {
+      let iteration = 0;
 
-  if (subscription.billing_cycle === 'yearly') {
-    candidate = createDateWithClampedDay(
-      today.getFullYear(),
-      candidate.getMonth(),
-      candidate.getDate()
-    );
+      while (candidate < today) {
+        iteration += 1;
+        candidate = createDateWithClampedDay(
+          source.getFullYear() + iteration,
+          source.getMonth(),
+          originalDay
+        );
+      }
 
-    if (candidate < today) {
-      candidate = createDateWithClampedDay(
-        today.getFullYear() + 1,
-        candidate.getMonth(),
-        candidate.getDate()
-      );
+      return candidate;
     }
 
-    return candidate;
-  }
+    if (subscription.billing_cycle === 'weekly') {
+      while (candidate < today) {
+        candidate = new Date(
+          candidate.getFullYear(),
+          candidate.getMonth(),
+          candidate.getDate() + 7
+        );
+      }
 
-  if (subscription.billing_cycle === 'weekly') {
-    while (candidate < today) {
-      candidate = addBillingCycle(candidate, 'weekly');
+      return candidate;
     }
   }
 
