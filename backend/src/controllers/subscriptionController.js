@@ -63,7 +63,10 @@ const createDateWithClampedDay = (year, month, day) => {
   return new Date(year, month, Math.min(day, lastDayOfMonth));
 };
 
-const calculateNextBillingDate = (startDateValue, billingCycle) => {
+const startOfDay = (date) =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+const calculateNextBillingDate = (startDateValue, billingCycle, today = startOfDay(new Date())) => {
   if (!startDateValue || !billingCycle) {
     return undefined;
   }
@@ -74,26 +77,50 @@ const calculateNextBillingDate = (startDateValue, billingCycle) => {
     return undefined;
   }
 
-  let nextDate;
+  const originalDay = startDate.getDate();
+  let candidate;
 
   if (billingCycle === 'monthly') {
-    nextDate = createDateWithClampedDay(
+    let iteration = 1;
+    candidate = createDateWithClampedDay(
       startDate.getFullYear(),
-      startDate.getMonth() + 1,
-      startDate.getDate()
+      startDate.getMonth() + iteration,
+      originalDay
     );
+
+    while (candidate < today) {
+      iteration += 1;
+      candidate = createDateWithClampedDay(
+        startDate.getFullYear(),
+        startDate.getMonth() + iteration,
+        originalDay
+      );
+    }
   } else if (billingCycle === 'yearly') {
-    nextDate = createDateWithClampedDay(
-      startDate.getFullYear() + 1,
+    let iteration = 1;
+    candidate = createDateWithClampedDay(
+      startDate.getFullYear() + iteration,
       startDate.getMonth(),
-      startDate.getDate()
+      originalDay
     );
+
+    while (candidate < today) {
+      iteration += 1;
+      candidate = createDateWithClampedDay(
+        startDate.getFullYear() + iteration,
+        startDate.getMonth(),
+        originalDay
+      );
+    }
   } else if (billingCycle === 'weekly') {
-    nextDate = new Date(startDate);
-    nextDate.setDate(nextDate.getDate() + 7);
+    candidate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + 7);
+
+    while (candidate < today) {
+      candidate = new Date(candidate.getFullYear(), candidate.getMonth(), candidate.getDate() + 7);
+    }
   }
 
-  return nextDate ? formatDateOnly(nextDate) : undefined;
+  return candidate ? formatDateOnly(candidate) : undefined;
 };
 
 const normalizeSubscriptionVisibility = (value) => {

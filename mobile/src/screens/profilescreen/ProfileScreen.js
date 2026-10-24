@@ -22,6 +22,7 @@ export default function ProfileScreen() {
   const [profile, setProfile] = useState(() => getStoredUser());
   const [subscriptions, setSubscriptions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const loadProfileData = useCallback(async () => {
     try {
@@ -45,6 +46,7 @@ export default function ProfileScreen() {
       console.log('Failed to load profile screen:', err?.response?.data || err?.message);
     } finally {
       setLoading(false);
+      setInitialLoading(false);
     }
   }, []);
 
@@ -86,7 +88,20 @@ export default function ProfileScreen() {
           }
         />
 
-        <AnimatedScreen className="-mt-16 px-5">
+        {initialLoading ? (
+          <View className="-mt-16 px-5">
+            <View
+              className="items-center justify-center rounded-[30px] bg-white px-5 py-24"
+              style={cardShadow}
+            >
+              <ActivityIndicator color="#0ca9f2" size="large" />
+              <Text className="mt-4 text-sm font-extrabold text-neutral-600">
+                Adatok betöltése...
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <AnimatedScreen className="-mt-16 px-5">
           <View className="rounded-[30px] bg-white px-5 pb-6 pt-5" style={cardShadow}>
             <View className="flex-row items-start justify-between">
               {avatar ? (
@@ -192,6 +207,7 @@ export default function ProfileScreen() {
             </View>
           </View>
         </AnimatedScreen>
+        )}
       </ScrollView>
       <BottomNavigation />
     </View>

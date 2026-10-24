@@ -1,4 +1,4 @@
 export const APP_VERSION = {
-  androidVersionCode: 8,
-  androidVersionName: '1.0.7',
+  androidVersionCode: 9,
+  androidVersionName: '1.0.8',
 };

@@ -60,7 +60,7 @@ export default function SubscriptionsScreen({ navigation }) {
   const [errorText, setErrorText] = useState('');
   const [searchText, setSearchText] = useState('');
   const [debouncedSearchText, setDebouncedSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('active');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [billingCycleFilter, setBillingCycleFilter] = useState('all');
   const [selectedSubscriptionId, setSelectedSubscriptionId] = useState(null);

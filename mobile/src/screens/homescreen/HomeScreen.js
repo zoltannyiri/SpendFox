@@ -38,6 +38,7 @@ export default function HomeScreen() {
   const [subscriptions, setSubscriptions] = useState([]);
   const [appUpdate, setAppUpdate] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -72,6 +73,7 @@ export default function HomeScreen() {
       console.log('Failed to load home dashboard:', err?.response?.data || err?.message);
     } finally {
       setLoading(false);
+      setInitialLoading(false);
     }
   }, []);
 
@@ -107,7 +109,20 @@ export default function HomeScreen() {
           }
         />
 
-        <AnimatedScreen className="-mt-16 px-5">
+        {initialLoading ? (
+          <View className="-mt-16 px-5">
+            <View
+              className="items-center justify-center rounded-[30px] bg-white px-5 py-24"
+              style={cardShadow}
+            >
+              <ActivityIndicator color="#0ca9f2" size="large" />
+              <Text className="mt-4 text-sm font-extrabold text-neutral-600">
+                Adatok betöltése...
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <AnimatedScreen className="-mt-16 px-5">
           <View
             className="rounded-[30px] bg-white px-5 py-5"
             style={cardShadow}
@@ -277,6 +292,7 @@ export default function HomeScreen() {
             </View>
           </View>
         </AnimatedScreen>
+        )}
       </ScrollView>
 
       <BottomNavigation />

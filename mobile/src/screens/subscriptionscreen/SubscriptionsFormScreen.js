@@ -51,8 +51,8 @@ export default function SubscriptionsFormScreen() {
     formatDateInput(editingSubscription?.start_date || editingSubscription?.next_billing_date || '')
   );
   const [showStartDatePicker, setShowStartDatePicker] = useState(false);
-  const [nextBillingDate, setNextBillingDate] = useState(
-    formatDateInput(editingSubscription?.next_billing_date || '')
+  const [nextBillingDate, setNextBillingDate] = useState(() =>
+    resolveInitialNextBillingDate(editingSubscription)
   );
   const [showNextBillingDatePicker, setShowNextBillingDatePicker] = useState(false);
   const [trialEnabled, setTrialEnabled] = useState(editingSubscription?.trial_enabled ?? false);
@@ -586,6 +586,92 @@ function parseDateInput(value) {
   const date = new Date(value);
 
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function startOfDay(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function createDateWithClampedDay(year, month, day) {
+  const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
+
+  return new Date(year, month, Math.min(day, lastDayOfMonth));
+}
+
+function getNextDateByCycle(sourceDate, today, cycle) {
+  const source = startOfDay(sourceDate);
+  let candidate = source;
+
+  if (candidate <= today) {
+    do {
+      candidate = cycle === 'year'
+        ? createDateWithClampedDay(
+          candidate.getFullYear() + 1,
+          candidate.getMonth(),
+          source.getDate()
+        )
+        : createDateWithClampedDay(
+          candidate.getFullYear(),
+          candidate.getMonth() + 1,
+          source.getDate()
+        );
+    } while (candidate <= today);
+  }
+
+  return candidate;
+}
+
+function getNextWeeklyBillingDate(sourceDate, today) {
+  let candidate = startOfDay(sourceDate);
+
+  while (candidate <= today) {
+    candidate = new Date(
+      candidate.getFullYear(),
+      candidate.getMonth(),
+      candidate.getDate() + 7
+    );
+  }
+
+  return candidate;
+}
+
+function getNextBillingDate(item, today) {
+  const billingDate = parseDateInput(item.next_billing_date || item.start_date);
+
+  if (!billingDate) {
+    return null;
+  }
+
+  if (item.billing_cycle === 'monthly') {
+    return getNextDateByCycle(billingDate, today, 'month');
+  }
+
+  if (item.billing_cycle === 'yearly') {
+    return getNextDateByCycle(billingDate, today, 'year');
+  }
+
+  if (item.billing_cycle === 'weekly') {
+    return getNextWeeklyBillingDate(billingDate, today);
+  }
+
+  const date = startOfDay(billingDate);
+
+  return date >= today ? date : null;
+}
+
+function resolveInitialNextBillingDate(subscription) {
+  if (!subscription) {
+    return '';
+  }
+
+  const today = startOfDay(new Date());
+  const nextDate = getNextBillingDate(subscription, today);
+
+  if (nextDate) {
+    return formatDateInput(nextDate);
+  }
+
+  return formatDateInput(subscription.next_billing_date || '');
 }
 
 function BackIcon() {
