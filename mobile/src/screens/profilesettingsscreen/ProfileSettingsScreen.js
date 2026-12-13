@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Alert,
   Image,
@@ -10,14 +10,16 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
 import { requestAndRegisterPushToken } from '../../services/push/PushTokenService';
 import BottomNavigation from '../../components/layout/BottomNavigation';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import { hasAnyPayoutInfo } from '../../utils/paymentHelpers';
 
 const storage = new MMKV();
 const REMINDER_DAYS = [1, 2, 3, 5, 7];
@@ -58,36 +60,41 @@ const normalizeNotificationSettings = (settings) => {
 
 export default function ProfileSettingsScreen() {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [profile, setProfileState] = useState(() => getStoredUser());
   const [notificationSettings, setNotificationSettings] = useState(() =>
     normalizeNotificationSettings(getStoredUser()?.notification_settings)
   );
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const loadProfile = async () => {
-      try {
-        const response = await axios.get('/profile');
-        const freshProfile = response.data?.data;
+  useFocusEffect(
+    useCallback(() => {
+      const loadProfile = async () => {
+        try {
+          const response = await axios.get('/profile');
+          const freshProfile = response.data?.data;
 
-        if (freshProfile) {
-          saveProfileLocally(freshProfile);
-          setProfileState(freshProfile);
-          setNotificationSettings(
-            normalizeNotificationSettings(freshProfile.notification_settings)
-          );
+          if (freshProfile) {
+            saveProfileLocally(freshProfile);
+            setProfileState(freshProfile);
+            setNotificationSettings(
+              normalizeNotificationSettings(freshProfile.notification_settings)
+            );
+          }
+        } catch (err) {
+          console.log('Failed to load profile:', err?.response?.data || err?.message);
         }
-      } catch (err) {
-        console.log('Failed to load profile:', err?.response?.data || err?.message);
-      }
-    };
+      };
 
-    loadProfile();
-  }, []);
+      loadProfile();
+    }, [])
+  );
 
   const profileName = getUserName(profile);
   const profileAvatar = getUserAvatar(profile);
   const profileEmail = profile?.email || '';
+  const payoutConfigured = hasAnyPayoutInfo(profile?.payoutInfo || profile?.payout_info);
+  const payoutSummary = getPayoutSummary(profile?.payoutInfo || profile?.payout_info);
 
   const saveNotificationSettings = async (nextSettings) => {
     try {
@@ -226,7 +233,7 @@ export default function ProfileSettingsScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerClassName="pb-36"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 130 }}
         showsVerticalScrollIndicator={false}
       >
         <CurvedHeader
@@ -277,6 +284,19 @@ export default function ProfileSettingsScreen() {
               <Text className="text-sm font-extrabold text-white">Profil szerkesztése</Text>
             </Pressable>
           </View>
+
+          <Section title="Fizetési adatok (megosztásokhoz)">
+            <SettingActionRow
+              icon={<WalletIcon />}
+              label="Revolut, Wise és bankszámla"
+              description={
+                payoutConfigured
+                  ? payoutSummary
+                  : 'Add meg a fizetési adataidat a gyors elszámoláshoz'
+              }
+              onPress={() => navigation.navigate('ProfileSettingsForm')}
+            />
+          </Section>
 
           <Section title="Értesítések">
             <SettingSwitchRow
@@ -506,6 +526,26 @@ function getInitial(value) {
   return value?.trim()?.charAt(0)?.toUpperCase() || 'S';
 }
 
+function getPayoutSummary(payoutInfo) {
+  if (!payoutInfo || typeof payoutInfo !== 'object') {
+    return '';
+  }
+
+  const parts = [];
+
+  if (payoutInfo.revolutTag) {
+    parts.push(`@${payoutInfo.revolutTag}`);
+  }
+  if (payoutInfo.wiseLink) {
+    parts.push('Wise');
+  }
+  if (payoutInfo.iban || payoutInfo.bankAccountNumber) {
+    parts.push('Bankszámla / QR');
+  }
+
+  return parts.join(' · ');
+}
+
 function SvgIcon({ children, size = 20 }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -622,6 +662,29 @@ function DocumentIcon() {
         strokeLinejoin="round"
       />
       <Path d="M14 4v4h4" stroke="#111" strokeWidth="1.7" strokeLinejoin="round" />
+    </SvgIcon>
+  );
+}
+
+function WalletIcon() {
+  return (
+    <SvgIcon>
+      <Rect
+        x="3"
+        y="6"
+        width="18"
+        height="13"
+        rx="2.5"
+        stroke="#111"
+        strokeWidth="1.7"
+      />
+      <Path
+        d="M15 12.5h6"
+        stroke="#111"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+      <Circle cx="16.5" cy="12.5" r="1" fill="#111" />
     </SvgIcon>
   );
 }

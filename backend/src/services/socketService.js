@@ -50,6 +50,18 @@ const initSocketServer = (server) => {
     socket.join(`user:${userId}`);
     console.log(`[socket] user connected: ${userId}`);
     socket.emit('socket:ready', { userId });
+
+    socket.on('share:join', ({ subscriptionId } = {}) => {
+      if (subscriptionId) {
+        socket.join(`subscription_share:${String(subscriptionId)}`);
+      }
+    });
+
+    socket.on('share:leave', ({ subscriptionId } = {}) => {
+      if (subscriptionId) {
+        socket.leave(`subscription_share:${String(subscriptionId)}`);
+      }
+    });
   });
 
   return io;
@@ -73,7 +85,38 @@ const emitMessageCreated = (message) => {
   io.to(senderRoom).emit('message:created', { message });
 };
 
+const emitSubscriptionSettlementUpdated = ({
+  subscriptionId,
+  periodKey,
+  memberId,
+  status,
+  recipientUserIds = [],
+}) => {
+  if (!io || !subscriptionId) {
+    return;
+  }
+
+  const payload = {
+    subscriptionId: String(subscriptionId),
+    periodKey,
+    memberId: memberId ? String(memberId) : null,
+    status: status || null,
+  };
+
+  io.to(`subscription_share:${String(subscriptionId)}`).emit(
+    'subscription:settlement_updated',
+    payload
+  );
+
+  const uniqueRecipients = [...new Set(recipientUserIds.map((uid) => String(uid)).filter(Boolean))];
+
+  uniqueRecipients.forEach((uid) => {
+    io.to(`user:${uid}`).emit('subscription:settlement_updated', payload);
+  });
+};
+
 module.exports = {
   emitMessageCreated,
+  emitSubscriptionSettlementUpdated,
   initSocketServer,
 };

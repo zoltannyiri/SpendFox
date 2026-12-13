@@ -1,4 +1,5 @@
 const { getUserByUid, updateUserByUid, deleteUserById } = require('../services/userService');
+const { sanitizePayoutInfo } = require('../utils/payoutInfo');
 
 const getProfile = async (req, res) => {
   try {
@@ -9,7 +10,12 @@ const getProfile = async (req, res) => {
       return res.status(404).json({ error: error.message });
     }
 
-    return res.json({ data });
+    return res.json({
+      data: {
+        ...data,
+        payoutInfo: sanitizePayoutInfo(data.payoutInfo || data.payout_info),
+      },
+    });
   } catch (err) {
     return res.status(500).json({ error: 'Unexpected error' });
   }
@@ -29,6 +35,7 @@ const updateProfile = async (req, res) => {
       public_profile_enabled,
       profile_visibility,
       notification_settings,
+      payoutInfo,
     } = req.body;
 
     const payload = {
@@ -42,6 +49,7 @@ const updateProfile = async (req, res) => {
       public_profile_enabled,
       profile_visibility,
       notification_settings,
+      payoutInfo,
     };
 
     const { data, error } = await updateUserByUid(uid, payload);
@@ -50,7 +58,51 @@ const updateProfile = async (req, res) => {
       return res.status(400).json({ error: error.message });
     }
 
-    return res.json({ data });
+    return res.json({
+      data: {
+        ...data,
+        payoutInfo: sanitizePayoutInfo(data.payoutInfo || data.payout_info),
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
+const getPayoutInfo = async (req, res) => {
+  try {
+    const { uid } = req.auth;
+    const { data, error } = await getUserByUid(uid);
+
+    if (error) {
+      return res.status(404).json({ error: error.message });
+    }
+
+    return res.json({
+      data: sanitizePayoutInfo(data.payoutInfo || data.payout_info),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
+const updatePayoutInfo = async (req, res) => {
+  try {
+    const { uid } = req.auth;
+    const incomingPayoutInfo = req.body?.payoutInfo !== undefined ? req.body.payoutInfo : req.body;
+    const { data, error } = await updateUserByUid(uid, { payoutInfo: incomingPayoutInfo });
+
+    if (error) {
+      return res.status(400).json({ error: error.message });
+    }
+
+    return res.json({
+      data: sanitizePayoutInfo(data.payoutInfo || data.payout_info),
+      user: {
+        ...data,
+        payoutInfo: sanitizePayoutInfo(data.payoutInfo || data.payout_info),
+      },
+    });
   } catch (err) {
     return res.status(500).json({ error: 'Unexpected error' });
   }
@@ -117,6 +169,8 @@ const deleteProfile = async (req, res) => {
 module.exports = {
   getProfile,
   updateProfile,
+  getPayoutInfo,
+  updatePayoutInfo,
   completeOnboarding,
   deleteProfile,
 };

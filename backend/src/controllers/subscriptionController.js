@@ -23,6 +23,13 @@ const {
   createSubscriptionShareMessage,
   listSubscriptionShareMessages,
 } = require('../services/subscriptionShareChatService');
+const {
+  getMonthlySettlements,
+  markSettlementPaid,
+  confirmSettlement,
+  revertSettlement,
+  remindSettlementMember,
+} = require('../services/subscriptionSettlementService');
 const { createSubscriptionAutoActivity } = require('../services/profileActivityService');
 
 const formatDateOnly = (date) => {
@@ -799,6 +806,127 @@ const updateSubscription = async (req, res) => {
   }
 };
 
+const getSubscriptionShareSettlements = async (req, res) => {
+  try {
+    const userId = req.auth?.uid;
+    const { id } = req.params;
+    const { period, periodKey } = req.query;
+
+    if (!userId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    const { data, error } = await getMonthlySettlements(userId, id, period || periodKey);
+
+    if (error) {
+      return res.status(error.status || 500).json({ error: error.message });
+    }
+
+    return res.json({ data });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
+const markSubscriptionSettlementPaid = async (req, res) => {
+  try {
+    const userId = req.auth?.uid;
+    const { id, memberId } = req.params;
+    const periodKey = req.body?.periodKey || req.body?.period || req.query?.period;
+    const paymentMethod = req.body?.paymentMethod ?? req.body?.payment_method;
+
+    if (!userId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    const { data, error } = await markSettlementPaid(userId, id, memberId, {
+      periodKey,
+      paymentMethod,
+    });
+
+    if (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+
+    return res.json({ data });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
+const confirmSubscriptionSettlement = async (req, res) => {
+  try {
+    const userId = req.auth?.uid;
+    const { id, memberId } = req.params;
+    const periodKey = req.body?.periodKey || req.body?.period || req.query?.period;
+    const paymentMethod = req.body?.paymentMethod ?? req.body?.payment_method;
+
+    if (!userId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    const { data, error } = await confirmSettlement(userId, id, memberId, {
+      periodKey,
+      paymentMethod,
+    });
+
+    if (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+
+    return res.json({ data });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
+const revertSubscriptionSettlement = async (req, res) => {
+  try {
+    const userId = req.auth?.uid;
+    const { id, memberId } = req.params;
+    const periodKey = req.body?.periodKey || req.body?.period || req.query?.period;
+
+    if (!userId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    const { data, error } = await revertSettlement(userId, id, memberId, { periodKey });
+
+    if (error) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+
+    return res.json({ data });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
+const remindSubscriptionSettlement = async (req, res) => {
+  try {
+    const userId = req.auth?.uid;
+    const { id, memberId } = req.params;
+    const periodKey = req.body?.periodKey || req.body?.period || req.query?.period;
+
+    if (!userId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    const { data, error } = await remindSettlementMember(userId, id, memberId, { periodKey });
+
+    if (error) {
+      return res.status(error.status || 400).json({
+        error: error.message,
+        ...(error.nextRemindAt ? { nextRemindAt: error.nextRemindAt } : {}),
+      });
+    }
+
+    return res.json({ data });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unexpected error' });
+  }
+};
+
 module.exports = {
   getSubscriptions,
   getSubscription,
@@ -818,4 +946,9 @@ module.exports = {
   getSubscriptionShareMessages,
   sendSubscriptionShareMessage,
   updateSubscriptionShare,
+  getSubscriptionShareSettlements,
+  markSubscriptionSettlementPaid,
+  confirmSubscriptionSettlement,
+  revertSubscriptionSettlement,
+  remindSubscriptionSettlement,
 };

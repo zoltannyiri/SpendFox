@@ -344,8 +344,14 @@ class App extends Component {
 
   handlePushNotificationOpen = (remoteMessage) => {
     const data = remoteMessage?.data || {};
+    const shareTypes = [
+      'subscription_share_message',
+      'subscription_settlement_marked_paid',
+      'subscription_settlement_confirmed',
+      'subscription_settlement_reminder',
+    ];
 
-    if (data.type === 'subscription_share_message' && data.subscriptionId) {
+    if (shareTypes.includes(data.type) && data.subscriptionId) {
       if (!this.state.userToken) {
         storage.set('pendingShareSubscriptionId', String(data.subscriptionId));
         return;
@@ -358,6 +364,7 @@ class App extends Component {
 
       navigationRef.navigate('SubscriptionShare', {
         subscriptionId: String(data.subscriptionId),
+        ...(data.periodKey ? { periodKey: String(data.periodKey) } : {}),
       });
     }
   };

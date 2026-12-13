@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -13,14 +14,23 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import Svg, { Path } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
 import BottomNavigation from '../../components/layout/BottomNavigation';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import MonthlySettlementCard from '../../components/share/MonthlySettlementCard';
+import PaymentSheetModal from '../../components/share/PaymentSheetModal';
+import PayoutInfoForm from '../../components/share/PayoutInfoForm';
 import useKeyboardSafeScroll from '../../hooks/useKeyboardSafeScroll';
+import {
+  comparePeriodKeys,
+  formatCurrencyAmount,
+  getCurrentPeriodKey,
+  shiftPeriodKey,
+} from '../../utils/paymentHelpers';
 
 const storage = new MMKV();
 const COLORS = {
@@ -36,6 +46,14 @@ export default function SubscriptionShareScreen() {
   const profileId = getStoredUser()?.id;
   const [subscription, setSubscription] = useState(initialSubscription || null);
   const [role, setRole] = useState(route.params?.role || null);
+  const [periodKey, setPeriodKey] = useState(
+    () => route.params?.periodKey || getCurrentPeriodKey()
+  );
+  const [settlementData, setSettlementData] = useState(null);
+  const [settlementLoading, setSettlementLoading] = useState(true);
+  const [settlementBusy, setSettlementBusy] = useState(false);
+  const [payModalMember, setPayModalMember] = useState(null);
+  const [payoutModalOpen, setPayoutModalOpen] = useState(false);
   const [messages, setMessages] = useState([]);
   const [messageBody, setMessageBody] = useState('');
   const [loading, setLoading] = useState(true);
@@ -58,10 +76,9 @@ export default function SubscriptionShareScreen() {
   const acceptedParticipants = participants.filter(
     (participant) => participant.status === 'accepted' || participant.is_owner
   );
-  const settledCount = acceptedParticipants.filter(
-    (participant) => participant.settlement_status === 'settled'
-  ).length;
+  const pendingInvites = participants.filter((participant) => participant.status === 'pending');
   const isOwner = role === 'owner';
+  const summary = settlementData?.summary;
 
   const loadOverview = useCallback(async () => {
     if (!subscriptionId) {
@@ -84,6 +101,31 @@ export default function SubscriptionShareScreen() {
     }
   }, [subscriptionId]);
 
+  const loadSettlements = useCallback(
+    async ({ silent = false, targetPeriod = periodKey } = {}) => {
+      if (!subscriptionId) {
+        return;
+      }
+
+      try {
+        if (!silent) {
+          setSettlementLoading(true);
+        }
+        const response = await axios.get(`/subscriptions/${subscriptionId}/share/settlements`, {
+          params: { period: targetPeriod },
+        });
+        setSettlementData(response.data?.data || null);
+      } catch (err) {
+        console.log('Failed to load monthly settlements:', err?.response?.data || err?.message);
+      } finally {
+        if (!silent) {
+          setSettlementLoading(false);
+        }
+      }
+    },
+    [periodKey, subscriptionId]
+  );
+
   const loadMessages = useCallback(async ({ silent = false } = {}) => {
     if (!subscriptionId) {
       return;
@@ -104,10 +146,18 @@ export default function SubscriptionShareScreen() {
     }
   }, [subscriptionId]);
 
-  useEffect(() => {
-    loadOverview();
-    loadMessages();
-  }, [loadOverview, loadMessages]);
+  useFocusEffect(
+    useCallback(() => {
+      loadOverview();
+      loadMessages();
+    }, [loadMessages, loadOverview])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      loadSettlements({ targetPeriod: periodKey });
+    }, [loadSettlements, periodKey])
+  );
 
   useEffect(() => {
     if (!subscriptionId || loading) {
@@ -116,25 +166,117 @@ export default function SubscriptionShareScreen() {
 
     const intervalId = setInterval(() => {
       loadMessages({ silent: true });
+      loadSettlements({ silent: true, targetPeriod: periodKey });
     }, 4000);
 
     return () => clearInterval(intervalId);
-  }, [loadMessages, loading, subscriptionId]);
+  }, [loadMessages, loadSettlements, loading, periodKey, subscriptionId]);
 
-  const updateSettlement = async (participantUserId, settlementStatus) => {
-    try {
-      setSaving(true);
-      await axios.patch(
-        `/subscriptions/${subscriptionId}/share/participants/${participantUserId}`,
-        { settlement_status: settlementStatus }
-      );
-      await loadOverview();
-    } catch (err) {
-      console.log('Failed to update settlement:', err?.response?.data || err?.message);
-      setErrorText(err?.response?.data?.error || 'Nem sikerült frissíteni a státuszt.');
-    } finally {
-      setSaving(false);
+  const handlePrevMonth = () => {
+    setPeriodKey((current) => shiftPeriodKey(current, -1));
+  };
+
+  const handleNextMonth = () => {
+    const currentMonth = getCurrentPeriodKey();
+    setPeriodKey((current) => {
+      const next = shiftPeriodKey(current, 1);
+      return comparePeriodKeys(next, currentMonth) > 0 ? currentMonth : next;
+    });
+  };
+
+  const handleMarkPaid = async (member, paymentMethod = null) => {
+    if (!member?.memberId || settlementBusy) {
+      return;
     }
+
+    try {
+      setSettlementBusy(true);
+      await axios.post(
+        `/subscriptions/${subscriptionId}/share/settlements/${member.memberId}/mark-paid`,
+        {
+          periodKey,
+          paymentMethod,
+        }
+      );
+      setPayModalMember(null);
+      await loadSettlements({ silent: true, targetPeriod: periodKey });
+    } catch (err) {
+      Alert.alert('Hiba', err?.response?.data?.error || 'Nem sikerült jelezni a befizetést.');
+    } finally {
+      setSettlementBusy(false);
+    }
+  };
+
+  const handleConfirmMember = async (member, paymentMethod) => {
+    if (!member?.memberId || settlementBusy) {
+      return;
+    }
+
+    try {
+      setSettlementBusy(true);
+      await axios.post(
+        `/subscriptions/${subscriptionId}/share/settlements/${member.memberId}/confirm`,
+        {
+          periodKey,
+          ...(paymentMethod ? { paymentMethod } : {}),
+        }
+      );
+      await loadSettlements({ silent: true, targetPeriod: periodKey });
+    } catch (err) {
+      Alert.alert('Hiba', err?.response?.data?.error || 'Nem sikerült jóváhagyni a befizetést.');
+    } finally {
+      setSettlementBusy(false);
+    }
+  };
+
+  const handleRevertMember = async (member) => {
+    if (!member?.memberId || settlementBusy) {
+      return;
+    }
+
+    try {
+      setSettlementBusy(true);
+      await axios.post(
+        `/subscriptions/${subscriptionId}/share/settlements/${member.memberId}/revert`,
+        { periodKey }
+      );
+      await loadSettlements({ silent: true, targetPeriod: periodKey });
+    } catch (err) {
+      Alert.alert('Hiba', err?.response?.data?.error || 'Nem sikerült visszaállítani a státuszt.');
+    } finally {
+      setSettlementBusy(false);
+    }
+  };
+
+  const handleRemindMember = async (member) => {
+    if (!member?.memberId || settlementBusy) {
+      return;
+    }
+
+    try {
+      setSettlementBusy(true);
+      await axios.post(
+        `/subscriptions/${subscriptionId}/share/settlements/${member.memberId}/remind`,
+        { periodKey }
+      );
+      await loadSettlements({ silent: true, targetPeriod: periodKey });
+      Alert.alert('Emlékeztető elküldve', 'Push értesítést küldtünk a tagnak.');
+    } catch (err) {
+      Alert.alert(
+        'Emlékeztető',
+        err?.response?.data?.error || 'Nem sikerült elküldeni az emlékeztetőt.'
+      );
+    } finally {
+      setSettlementBusy(false);
+    }
+  };
+
+  const handlePayoutSaved = (_savedPayoutInfo, updatedUser) => {
+    if (updatedUser) {
+      storage.set('appUser', JSON.stringify(updatedUser));
+    }
+    setPayoutModalOpen(false);
+    loadSettlements({ silent: false, targetPeriod: periodKey });
   };
 
   const sendMessage = async () => {
@@ -198,6 +340,8 @@ export default function SubscriptionShareScreen() {
     });
   };
 
+  const ownerDisplayName = getUserName(settlementData?.owner);
+
   return (
     <KeyboardAvoidingView
       className="flex-1 bg-[#f3f5f8]"
@@ -216,7 +360,7 @@ export default function SubscriptionShareScreen() {
       >
         <CurvedHeader
           title="Közös előfizetés"
-          subtitle="Részek, státusz és beszélgetés"
+          subtitle="Havi elszámolás, fizetés és chat"
           left={
             <HeaderIconButton onPress={() => navigation.goBack()} dark>
               <BackIcon />
@@ -256,19 +400,33 @@ export default function SubscriptionShareScreen() {
                     {subscription?.name || 'Előfizetés'}
                   </Text>
                   <Text className="mt-2 text-sm font-semibold leading-5 text-[#4f6274]">
-                    {acceptedParticipants.length} résztvevő kezeli együtt. Fizetés nem történik az appon belül, itt csak a részeket és státuszokat követitek.
+                    {acceptedParticipants.length} résztvevő kezeli együtt. A havi részeket 1 koppintással vagy MNB QR-kóddal tudjátok elszámolni.
                   </Text>
                 </View>
 
                 <View className="p-5">
-                  <View className="mt-5 flex-row">
-                    <SummaryBox label="Saját részed" value={formatMoney(subscription?.my_share_price_huf)} highlighted />
+                  <View className="flex-row">
+                    <SummaryBox
+                      label="Saját részed"
+                      value={formatCurrencyAmount(subscription?.my_share_price_huf, 'HUF')}
+                      highlighted
+                    />
                     <View className="w-3" />
-                    <SummaryBox label="Rendezve" value={`${settledCount}/${Math.max(acceptedParticipants.length, 1)}`} />
+                    <SummaryBox
+                      label="Havi státusz"
+                      value={
+                        summary
+                          ? `${summary.paidCount}/${summary.totalCount}`
+                          : `0/${Math.max(acceptedParticipants.length - 1, 0)}`
+                      }
+                    />
                   </View>
 
                   <View className="mt-3 flex-row">
-                    <SummaryBox label="Teljes összeg" value={formatMoney(subscription?.price_huf)} />
+                    <SummaryBox
+                      label="Teljes összeg"
+                      value={formatCurrencyAmount(subscription?.price_huf, 'HUF')}
+                    />
                     <View className="w-3" />
                     <SummaryBox label="Szereped" value={isOwner ? 'Tulajdonos' : 'Résztvevő'} />
                   </View>
@@ -287,85 +445,41 @@ export default function SubscriptionShareScreen() {
                 ) : null}
               </View>
 
-              <View className="mt-6 rounded-[30px] bg-white p-5" style={cardShadow}>
-                <Text className="text-lg font-extrabold text-black">Résztvevők</Text>
-                <Text className="mt-1 text-sm font-semibold leading-5 text-neutral-500">
-                  Itt látszik, ki mennyivel száll be és ki rendezte már a részét.
-                </Text>
+              <MonthlySettlementCard
+                periodKey={periodKey}
+                settlementData={settlementData}
+                loading={settlementLoading}
+                actionBusy={settlementBusy}
+                isOwner={isOwner}
+                currentUserId={profileId}
+                onPrevMonth={handlePrevMonth}
+                onNextMonth={handleNextMonth}
+                onOpenPayoutSetup={() => setPayoutModalOpen(true)}
+                onOpenPayModal={(member) => setPayModalMember(member)}
+                onQuickMarkPaid={(member) => handleMarkPaid(member, 'other')}
+                onConfirmMember={handleConfirmMember}
+                onRevertMember={handleRevertMember}
+                onRemindMember={handleRemindMember}
+              />
 
-                <View className="mt-4">
-                  {participants.map((participant) => {
-                    const isMine = String(participant.user_id) === String(profileId);
-                    const canUpdate = !participant.is_owner && (role === 'owner' || isMine);
-                    const settled = participant.settlement_status === 'settled';
-
-                    return (
+              {pendingInvites.length > 0 ? (
+                <View className="mt-5 rounded-[28px] bg-white p-5" style={cardShadow}>
+                  <Text className="text-sm font-extrabold text-black">Függőben lévő meghívók</Text>
+                  <View className="mt-3">
+                    {pendingInvites.map((invite) => (
                       <View
-                        key={`${participant.user_id}-${participant.status}`}
-                        className="mb-3 rounded-2xl bg-[#f7f8fa] px-4 py-4"
+                        key={`pending-${invite.user_id}`}
+                        className="mb-2 flex-row items-center justify-between rounded-2xl bg-[#f7f8fa] px-4 py-3"
                       >
-                        <View className="flex-row items-start justify-between">
-                          <View className="flex-1 pr-4">
-                            <Text className="text-sm font-extrabold text-black">
-                              {getParticipantName(participant)}
-                            </Text>
-                            <Text className="mt-1 text-xs font-bold text-neutral-500">
-                              {participant.is_owner ? 'Tulajdonos' : getParticipantStatus(participant.status)}
-                            </Text>
-                          </View>
-                          <View className="items-end">
-                            <Text className="text-sm font-extrabold text-black">
-                              {formatMoney(participant.share_price_huf)}
-                            </Text>
-                            <Text
-                              className={`mt-1 text-xs font-extrabold ${
-                                settled ? 'text-green-600' : 'text-orange-500'
-                              }`}
-                            >
-                              {settled ? 'Rendezve' : 'Függőben'}
-                            </Text>
-                          </View>
-                        </View>
-
-                        {canUpdate ? (
-                          <View className="mt-3 flex-row">
-                            <Pressable
-                              className={`mr-2 flex-1 rounded-xl py-3 ${
-                                !settled ? 'bg-black' : 'bg-white'
-                              }`}
-                              disabled={saving}
-                              onPress={() => updateSettlement(participant.user_id, 'pending')}
-                            >
-                              <Text
-                                className={`text-center text-xs font-extrabold ${
-                                  !settled ? 'text-white' : 'text-black'
-                                }`}
-                              >
-                                Függőben
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              className={`flex-1 rounded-xl py-3 ${
-                                settled ? 'bg-green-500' : 'bg-white'
-                              }`}
-                              disabled={saving}
-                              onPress={() => updateSettlement(participant.user_id, 'settled')}
-                            >
-                              <Text
-                                className={`text-center text-xs font-extrabold ${
-                                  settled ? 'text-white' : 'text-black'
-                                }`}
-                              >
-                                Rendezve
-                              </Text>
-                            </Pressable>
-                          </View>
-                        ) : null}
+                        <Text className="text-sm font-bold text-black">
+                          {getUserName(invite.user)}
+                        </Text>
+                        <Text className="text-xs font-extrabold text-neutral-500">Meghívva</Text>
                       </View>
-                    );
-                  })}
+                    ))}
+                  </View>
                 </View>
-              </View>
+              ) : null}
 
               <View className="mt-6 rounded-[30px] bg-white p-5" style={cardShadow}>
                 <View className="flex-row items-center justify-between">
@@ -434,6 +548,46 @@ export default function SubscriptionShareScreen() {
           )}
         </AnimatedScreen>
       </ScrollView>
+
+      <PaymentSheetModal
+        visible={Boolean(payModalMember)}
+        onClose={() => setPayModalMember(null)}
+        subscriptionName={subscription?.name}
+        periodKey={periodKey}
+        amount={payModalMember?.expectedAmount}
+        currency={payModalMember?.currency || settlementData?.currency || 'HUF'}
+        ownerName={ownerDisplayName}
+        payoutInfo={settlementData?.payoutInfo}
+        submitting={settlementBusy}
+        onMarkPaid={(method) => handleMarkPaid(payModalMember, method)}
+      />
+
+      <Modal
+        visible={payoutModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPayoutModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          className="flex-1 justify-end bg-black/50"
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View className="max-h-[88%] rounded-t-[32px] bg-white px-5 pb-7 pt-5" style={cardShadow}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <PayoutInfoForm
+                standalone
+                value={settlementData?.payoutInfo}
+                onSaved={handlePayoutSaved}
+                onCancel={() => setPayoutModalOpen(false)}
+              />
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       <Modal
         visible={inviteModalOpen}
         transparent
@@ -521,38 +675,8 @@ function getStoredUser() {
   }
 }
 
-function getParticipantName(participant) {
-  return (
-    participant?.user?.full_name ||
-    participant?.full_name ||
-    participant?.user?.username ||
-    participant?.username ||
-    participant?.user?.email ||
-    participant?.email ||
-    'Résztvevő'
-  );
-}
-
 function getUserName(user) {
   return user?.full_name || user?.username || user?.email || 'Felhasználó';
-}
-
-function getParticipantStatus(status) {
-  if (status === 'accepted') {
-    return 'Elfogadva';
-  }
-
-  if (status === 'pending') {
-    return 'Meghívva';
-  }
-
-  return 'Résztvevő';
-}
-
-function formatMoney(value) {
-  const amount = Number(value) || 0;
-
-  return `${Math.round(amount).toLocaleString('hu-HU')} Ft`;
 }
 
 function formatTime(value) {

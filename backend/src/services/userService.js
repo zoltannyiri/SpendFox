@@ -1,4 +1,5 @@
 const { admin, db } = require('./firestoreClient');
+const { validateAndNormalizePayoutInfo } = require('../utils/payoutInfo');
 
 const usersCollection = db.collection('users');
 const subscriptionsCollection = db.collection('subscriptions');
@@ -53,13 +54,25 @@ const validateUsername = (value) => {
   }
 
   if (username.length < 3) {
-    return { username: null, error: { message: 'Username must be at least 3 characters long' } };
-  }
-
-  if (!/^[a-z][a-z0-9_]*$/.test(username)) {
     return {
       username: null,
-      error: { message: 'Username must start with a letter and can only contain letters, numbers and underscores' },
+      error: { message: 'A felhasználónévnek legalább 3 karakter hosszúnak kell lennie' },
+    };
+  }
+
+  if (!/^[a-z0-9_]+$/.test(username)) {
+    return {
+      username: null,
+      error: {
+        message: 'A felhasználónév csak angol betűket, számokat és aláhúzást (_) tartalmazhat',
+      },
+    };
+  }
+
+  if (/^\d+$/.test(username)) {
+    return {
+      username: null,
+      error: { message: 'A felhasználónév nem állhat kizárólag számokból' },
     };
   }
 
@@ -174,16 +187,24 @@ const updateUserByUid = async (uid, payload) => {
       return { data: null, error: { message: 'User not found' } };
     }
 
+    const currentData = doc.data() || {};
     let normalizedUsername;
+    let shouldUpdateUsername = false;
 
     if (payload.username !== undefined) {
-      const availability = await ensureUsernameAvailable(payload.username, userId);
+      const incomingNormalized = normalizeUsername(payload.username);
+      const currentNormalized = normalizeUsername(currentData.username);
 
-      if (availability.error) {
-        return { data: null, error: availability.error };
+      if (incomingNormalized !== currentNormalized) {
+        const availability = await ensureUsernameAvailable(payload.username, userId);
+
+        if (availability.error) {
+          return { data: null, error: availability.error };
+        }
+
+        normalizedUsername = availability.username;
+        shouldUpdateUsername = true;
       }
-
-      normalizedUsername = availability.username;
     }
 
     if (
@@ -196,12 +217,24 @@ const updateUserByUid = async (uid, payload) => {
       };
     }
 
+    let normalizedPayoutInfo;
+
+    if (payload.payoutInfo !== undefined) {
+      const validatedPayout = validateAndNormalizePayoutInfo(payload.payoutInfo);
+
+      if (validatedPayout.error) {
+        return { data: null, error: validatedPayout.error };
+      }
+
+      normalizedPayoutInfo = validatedPayout.data;
+    }
+
     const cleanPayload = Object.fromEntries(
       Object.entries({
         email: payload.email,
         full_name: payload.full_name,
-        username: payload.username === undefined ? undefined : normalizedUsername,
-        username_lower: payload.username === undefined ? undefined : normalizedUsername,
+        username: shouldUpdateUsername ? normalizedUsername : undefined,
+        username_lower: shouldUpdateUsername ? normalizedUsername : undefined,
         avatar_url: payload.avatar_url,
         bio: payload.bio,
         location: payload.location,
@@ -209,6 +242,7 @@ const updateUserByUid = async (uid, payload) => {
         public_profile_enabled: payload.public_profile_enabled,
         profile_visibility: payload.profile_visibility,
         notification_settings: payload.notification_settings,
+        payoutInfo: normalizedPayoutInfo,
         base_currency: payload.base_currency,
         onboarding_completed: payload.onboarding_completed,
         onboarding_completed_at:
@@ -232,7 +266,9 @@ const updateUserByUid = async (uid, payload) => {
       authPayload.photoURL = payload.avatar_url;
     }
 
-    await admin.auth().updateUser(userId, authPayload);
+    if (Object.keys(authPayload).length > 0) {
+      await admin.auth().updateUser(userId, authPayload);
+    }
 
     const updatedDoc = await docRef.get();
 
@@ -306,4 +342,5 @@ module.exports = {
   deleteUserById,
   ensureUsernameAvailable,
   normalizeUsername,
+  validateUsername,
 };

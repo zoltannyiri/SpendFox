@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
@@ -20,7 +21,9 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import BottomNavigation from '../../components/layout/BottomNavigation';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import PayoutInfoForm from '../../components/share/PayoutInfoForm';
 import useKeyboardSafeScroll from '../../hooks/useKeyboardSafeScroll';
+import { EMPTY_PAYOUT_INFO } from '../../utils/paymentHelpers';
 
 const storage = new MMKV();
 
@@ -78,8 +81,10 @@ function mergeNotificationSettings(settings = {}) {
 
 export default function ProfileSettingsForm() {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
+  const [initialUsername, setInitialUsername] = useState('');
   const [email, setEmail] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [bio, setBio] = useState('');
@@ -89,15 +94,17 @@ export default function ProfileSettingsForm() {
   const [notificationSettings, setNotificationSettings] = useState(() =>
     mergeNotificationSettings()
   );
+  const [payoutInfo, setPayoutInfo] = useState(() => ({ ...EMPTY_PAYOUT_INFO }));
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const safeBottomInset = Math.max(insets.bottom, 20);
   const {
     scrollRef,
     contentContainerStyle,
     scrollToEndAfterKeyboard,
   } = useKeyboardSafeScroll({
-    defaultBottomPadding: 288,
-    keyboardBottomPadding: 380,
+    defaultBottomPadding: safeBottomInset + 140,
+    keyboardBottomPadding: safeBottomInset + 280,
   });
 
   useEffect(() => {
@@ -125,8 +132,10 @@ export default function ProfileSettingsForm() {
   }, []);
 
   const fillForm = (profile) => {
+    const loadedUsername = profile?.username || profile?.user_metadata?.username || '';
     setFullName(profile?.full_name || profile?.user_metadata?.full_name || '');
-    setUsername(profile?.username || profile?.user_metadata?.username || '');
+    setUsername(loadedUsername);
+    setInitialUsername(loadedUsername);
     setEmail(profile?.email || '');
     setAvatarUrl(profile?.avatar_url || profile?.user_metadata?.avatar_url || '');
     setBio(profile?.bio || '');
@@ -134,6 +143,10 @@ export default function ProfileSettingsForm() {
     setProfileVisibility(profile?.profile_visibility || 'private');
     setPublicProfileEnabled(Boolean(profile?.public_profile_enabled));
     setNotificationSettings(mergeNotificationSettings(profile?.notification_settings));
+    setPayoutInfo({
+      ...EMPTY_PAYOUT_INFO,
+      ...(profile?.payoutInfo || profile?.payout_info || {}),
+    });
   };
 
   const updateFeedAutoShare = (field, value) => {
@@ -160,9 +173,13 @@ export default function ProfileSettingsForm() {
         return;
       }
 
+      const trimmedUsername = username.trim();
+      const usernameChanged =
+        trimmedUsername.toLowerCase() !== String(initialUsername || '').trim().toLowerCase();
+
       const payload = {
         full_name: fullName.trim() || null,
-        username: username.trim() || null,
+        ...(usernameChanged ? { username: trimmedUsername || null } : {}),
         email: email.trim(),
         avatar_url: avatarUrl.trim() || null,
         bio: bio.trim() || null,
@@ -170,6 +187,7 @@ export default function ProfileSettingsForm() {
         public_profile_enabled: publicProfileEnabled,
         profile_visibility: profileVisibility,
         notification_settings: notificationSettings,
+        payoutInfo,
       };
 
       const response = await axios.patch('/profile', payload);
@@ -245,7 +263,6 @@ export default function ProfileSettingsForm() {
       <ScrollView
         ref={scrollRef}
         className="flex-1"
-        contentContainerClassName="pb-72"
         contentContainerStyle={contentContainerStyle}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -463,6 +480,31 @@ export default function ProfileSettingsForm() {
             </View>
           </View>
 
+          <View className="mt-6 rounded-[28px] bg-white p-4" style={cardShadow}>
+            <PayoutInfoForm
+              value={payoutInfo}
+              onChange={setPayoutInfo}
+              onInputFocus={scrollToEndAfterKeyboard}
+              showSaveButton
+              saveButtonLabel="Fizetési adatok mentése"
+              onSaved={(savedPayout, updatedUser) => {
+                setPayoutInfo({
+                  ...EMPTY_PAYOUT_INFO,
+                  ...(savedPayout || {}),
+                });
+
+                if (updatedUser) {
+                  storage.set('appUser', JSON.stringify(updatedUser));
+                } else {
+                  const stored = getStoredUser();
+                  if (stored) {
+                    storage.set('appUser', JSON.stringify({ ...stored, payoutInfo: savedPayout }));
+                  }
+                }
+              }}
+            />
+          </View>
+
           <Pressable
             className={`mt-8 h-14 items-center justify-center rounded-2xl ${
               saving ? 'bg-neutral-400' : 'bg-black'
@@ -476,6 +518,7 @@ export default function ProfileSettingsForm() {
               <Text className="text-base font-extrabold text-white">Profil mentése</Text>
             )}
           </Pressable>
+          <View className="h-8" />
         </AnimatedScreen>
       </ScrollView>
       <BottomNavigation />

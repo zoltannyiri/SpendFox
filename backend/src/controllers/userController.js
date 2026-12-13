@@ -45,6 +45,16 @@ const getProfilePermission = async (viewerId, user) => {
 };
 
 
+const stripPrivateProfileFields = (data) => {
+  if (!data || typeof data !== 'object') {
+    return data;
+  }
+
+  const { payoutInfo, payout_info, ...rest } = data;
+
+  return rest;
+};
+
 const getUsers = async (req, res) => {
   try {
     const { userId } = req.query;
@@ -54,7 +64,7 @@ const getUsers = async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
 
-    return res.json({ data });
+    return res.json({ data: (data || []).map(stripPrivateProfileFields) });
   } catch (err) {
     return res.status(500).json({ error: 'Unexpected error' });
   }
@@ -70,7 +80,12 @@ const getUser = async (req, res) => {
     }
 
     const permission = await getProfilePermission(req.auth?.uid, data);
-    const visibleData = permission.canViewFullProfile ? data : pickFields(data, publicProfileFields);
+    const rawVisibleData = permission.canViewFullProfile
+      ? data
+      : pickFields(data, publicProfileFields);
+    const visibleData = permission.isOwnProfile
+      ? rawVisibleData
+      : stripPrivateProfileFields(rawVisibleData);
 
     return res.json({
       data: {

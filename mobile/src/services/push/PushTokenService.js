@@ -1,8 +1,23 @@
-import messaging from '@react-native-firebase/messaging';
+import { getApp } from '@react-native-firebase/app';
+import {
+  AuthorizationStatus,
+  getInitialNotification,
+  getMessaging,
+  getToken,
+  onMessage,
+  onNotificationOpenedApp,
+  onTokenRefresh,
+  requestPermission,
+  setBackgroundMessageHandler,
+} from '@react-native-firebase/messaging';
 import { PermissionsAndroid, Platform } from 'react-native';
 import axios from 'axios';
 import { APP_VERSION } from '../../config/appVersion';
 import { downloadAndInstallUpdate } from '../appUpdate/ApkUpdateService';
+
+function getMessagingInstance() {
+  return getMessaging(getApp());
+}
 
 export async function requestAndRegisterPushToken() {
   try {
@@ -13,7 +28,7 @@ export async function requestAndRegisterPushToken() {
       return null;
     }
 
-    const fcmToken = await messaging().getToken();
+    const fcmToken = await getToken(getMessagingInstance());
 
     if (!fcmToken) {
       console.log('FCM token was empty');
@@ -30,7 +45,7 @@ export async function requestAndRegisterPushToken() {
 
 export async function syncPushTokenVersion() {
   try {
-    const fcmToken = await messaging().getToken();
+    const fcmToken = await getToken(getMessagingInstance());
 
     if (!fcmToken) {
       return null;
@@ -45,13 +60,20 @@ export async function syncPushTokenVersion() {
 }
 
 export function setupPushListeners({ onForegroundNotification, onNotificationOpen } = {}) {
-  const unsubscribeMessage = messaging().onMessage(async (remoteMessage) => {
+  const messagingInstance = getMessagingInstance();
+
+  const unsubscribeMessage = onMessage(messagingInstance, async (remoteMessage) => {
     const title = remoteMessage?.notification?.title ?? 'SpendFox';
     const body =
       remoteMessage?.notification?.body ??
       'Új értesítés érkezett a SpendFoxtól.';
     const downloadUrl = remoteMessage?.data?.downloadUrl;
-    const openableNotificationTypes = ['subscription_share_message'];
+    const openableNotificationTypes = [
+      'subscription_share_message',
+      'subscription_settlement_marked_paid',
+      'subscription_settlement_confirmed',
+      'subscription_settlement_reminder',
+    ];
 
     if (remoteMessage?.data?.type === 'app_update' && downloadUrl) {
       onForegroundNotification?.({
@@ -60,11 +82,14 @@ export function setupPushListeners({ onForegroundNotification, onNotificationOpe
         body,
         actionLabel: 'Letöltés',
         onAction: () =>
-          downloadAndInstallUpdate({
-            apkUrl: downloadUrl,
-            versionCode: remoteMessage?.data?.versionCode,
-            versionName: remoteMessage?.data?.versionName,
-          }, { showStartedAlert: true }),
+          downloadAndInstallUpdate(
+            {
+              apkUrl: downloadUrl,
+              versionCode: remoteMessage?.data?.versionCode,
+              versionName: remoteMessage?.data?.versionName,
+            },
+            { showStartedAlert: true }
+          ),
       });
       return;
     }
@@ -73,19 +98,23 @@ export function setupPushListeners({ onForegroundNotification, onNotificationOpe
       id: remoteMessage?.messageId || `${Date.now()}`,
       title,
       body,
-      actionLabel: openableNotificationTypes.includes(remoteMessage?.data?.type) ? 'Megnyitás' : undefined,
+      actionLabel: openableNotificationTypes.includes(remoteMessage?.data?.type)
+        ? 'Megnyitás'
+        : undefined,
       onAction: openableNotificationTypes.includes(remoteMessage?.data?.type)
         ? () => onNotificationOpen?.(remoteMessage)
         : undefined,
     });
   });
 
-  const unsubscribeNotificationOpen = messaging().onNotificationOpenedApp((remoteMessage) => {
-    onNotificationOpen?.(remoteMessage);
-  });
+  const unsubscribeNotificationOpen = onNotificationOpenedApp(
+    messagingInstance,
+    (remoteMessage) => {
+      onNotificationOpen?.(remoteMessage);
+    }
+  );
 
-  messaging()
-    .getInitialNotification()
+  getInitialNotification(messagingInstance)
     .then((remoteMessage) => {
       if (remoteMessage) {
         onNotificationOpen?.(remoteMessage);
@@ -95,11 +124,14 @@ export function setupPushListeners({ onForegroundNotification, onNotificationOpe
       console.log('Initial push notification handling failed:', err?.message || err);
     });
 
-  const unsubscribeTokenRefresh = messaging().onTokenRefresh(async (newToken) => {
+  const unsubscribeTokenRefresh = onTokenRefresh(messagingInstance, async (newToken) => {
     try {
       await registerPushToken(newToken);
     } catch (err) {
-      console.log('Push token refresh registration failed:', err?.response?.data || err?.message || err);
+      console.log(
+        'Push token refresh registration failed:',
+        err?.response?.data || err?.message || err
+      );
     }
   });
 
@@ -111,7 +143,7 @@ export function setupPushListeners({ onForegroundNotification, onNotificationOpe
 }
 
 export function setupBackgroundPushHandler() {
-  messaging().setBackgroundMessageHandler(async (remoteMessage) => {
+  setBackgroundMessageHandler(getMessagingInstance(), async (remoteMessage) => {
     console.log('Background push received:', remoteMessage?.messageId);
   });
 }
@@ -127,11 +159,11 @@ async function requestPushPermission() {
     }
   }
 
-  const authStatus = await messaging().requestPermission();
+  const authStatus = await requestPermission(getMessagingInstance());
 
   return (
-    authStatus === messaging.AuthorizationStatus.AUTHORIZED ||
-    authStatus === messaging.AuthorizationStatus.PROVISIONAL
+    authStatus === AuthorizationStatus.AUTHORIZED ||
+    authStatus === AuthorizationStatus.PROVISIONAL
   );
 }
 
