@@ -31,6 +31,8 @@ const {
   remindSettlementMember,
 } = require('../services/subscriptionSettlementService');
 const { createSubscriptionAutoActivity } = require('../services/profileActivityService');
+const { getUserById } = require('../services/userService');
+const { areFriends } = require('../services/friendService');
 
 const formatDateOnly = (date) => {
   const year = date.getFullYear();
@@ -168,6 +170,12 @@ const buildPriceConversionFields = async (price, currency) => {
 
 const getSubscriptions = async (req, res) => {
   try {
+    const authUserId = req.auth?.uid;
+
+    if (!authUserId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
     const {
       userId,
       limit,
@@ -178,7 +186,27 @@ const getSubscriptions = async (req, res) => {
       category,
       billingCycle,
     } = req.query;
-    const { data, error, pagination, summary } = await listSubscriptions(userId, {
+
+    let targetUserId = authUserId;
+
+    if (userId && String(userId) !== String(authUserId)) {
+      const { data: targetUser, error: targetUserError } = await getUserById(userId);
+
+      if (targetUserError || !targetUser) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      const visibility = targetUser.profile_visibility || 'public';
+      const isFriend = visibility === 'friends' ? await areFriends(authUserId, targetUser.id) : false;
+
+      if (visibility !== 'public' && !isFriend) {
+        return res.status(403).json({ error: 'You cannot view this user\'s subscriptions' });
+      }
+
+      targetUserId = targetUser.id;
+    }
+
+    const { data, error, pagination, summary } = await listSubscriptions(targetUserId, {
       limit,
       cursor,
       includeSummary: includeSummary === 'true',
@@ -204,8 +232,30 @@ const getSubscriptions = async (req, res) => {
 
 const getSubscription = async (req, res) => {
   try {
+    const authUserId = req.auth?.uid;
     const { id } = req.params;
-    const { data, error } = await getSubscriptionById(id);
+
+    if (!authUserId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    let access;
+
+    try {
+      access = await getSubscriptionShareAccess(authUserId, id);
+    } catch (accessErr) {
+      if (accessErr.message === 'Subscription not found') {
+        return res.status(404).json({ error: 'Subscription not found' });
+      }
+
+      throw accessErr;
+    }
+
+    if (!access?.canAccess) {
+      return res.status(403).json({ error: 'You cannot access this subscription' });
+    }
+
+    const { data, error } = await getSubscriptionById(id, authUserId);
 
     if (error) {
       return res.status(500).json({ error: error.message });
@@ -219,13 +269,18 @@ const getSubscription = async (req, res) => {
 
 const createSubscription = async (req, res) => {
   try {
+    const authUserId = req.auth?.uid;
+
+    if (!authUserId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
     const {
       name,
       price,
       currency,
       billing_cycle,
       is_shared,
-      user_id,
       start_date,
       next_billing_date,
       is_active,
@@ -260,7 +315,7 @@ const createSubscription = async (req, res) => {
       ...conversion,
       billing_cycle,
       is_shared,
-      user_id,
+      user_id: authUserId,
       next_billing_date: calculatedNextBillingDate || null,
       start_date,
       is_active,
@@ -686,9 +741,24 @@ const sendSubscriptionShareMessage = async (req, res) => {
 
 const deleteSubscription = async (req, res) => {
   try {
+    const authUserId = req.auth?.uid;
     const { id } = req.params;
-    const { data: currentSubscription } = await getSubscriptionById(id);
-    const { data, error } = await deleteSubscriptionRecord(id);
+
+    if (!authUserId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    const { data: currentSubscription, error: getError } = await getSubscriptionById(id);
+
+    if (getError || !currentSubscription) {
+      return res.status(404).json({ error: 'Subscription not found' });
+    }
+
+    if (String(currentSubscription.user_id) !== String(authUserId)) {
+      return res.status(403).json({ error: 'Only the owner can delete this subscription' });
+    }
+
+    const { error } = await deleteSubscriptionRecord(id);
 
     if (error) {
       return res.status(500).json({ error: error.message });
@@ -712,14 +782,19 @@ const deleteSubscription = async (req, res) => {
 
 const updateSubscription = async (req, res) => {
   try {
+    const authUserId = req.auth?.uid;
     const { id } = req.params;
+
+    if (!authUserId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
     const {
       name,
       price,
       currency,
       billing_cycle,
       is_shared,
-      user_id,
       start_date,
       next_billing_date,
       is_active,
@@ -733,11 +808,15 @@ const updateSubscription = async (req, res) => {
     const { data: currentSubscription, error: getError } = await getSubscriptionById(id);
 
     if (getError) {
-      return res.status(500).json({ error: getError.message });
+      return res.status(getError.message === 'Subscription not found' ? 404 : 500).json({ error: getError.message });
     }
 
     if (!currentSubscription) {
       return res.status(404).json({ error: 'Subscription not found' });
+    }
+
+    if (String(currentSubscription.user_id) !== String(authUserId)) {
+      return res.status(403).json({ error: 'Only the owner can update this subscription' });
     }
 
     const resolvedStartDate =
@@ -768,7 +847,6 @@ const updateSubscription = async (req, res) => {
       ...conversion,
       billing_cycle,
       is_shared,
-      user_id,
       start_date,
       next_billing_date: calculatedNextBillingDate,
       is_active,

@@ -48,9 +48,13 @@ describe('userController payoutInfo privacy', () => {
     const { getUsers, getUser } = require('../src/controllers/userController');
 
     try {
-      // 1. GET /users must NEVER return payoutInfo
+      // 1. GET /users without auth returns 401; with auth strips payoutInfo for other users
+      const unauthListRes = createMockRes();
+      await getUsers({ query: {} }, unauthListRes);
+      assert.equal(unauthListRes.statusCode, 401);
+
       const listRes = createMockRes();
-      await getUsers({ query: {} }, listRes);
+      await getUsers({ query: {}, auth: { uid: '2' } }, listRes);
       assert.equal(listRes.statusCode, 200);
       assert.equal(listRes.body.data[0].payoutInfo, undefined);
       assert.equal(listRes.body.data[0].payout_info, undefined);

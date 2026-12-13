@@ -168,6 +168,20 @@ const parseOptionalShare = (value) => {
   return !Number.isNaN(numeric) && numeric >= 0 ? numeric : null;
 };
 
+const toMonthlyAmount = (amount, billingCycle) => {
+  const numeric = Number(amount) || 0;
+
+  if (billingCycle === 'yearly') {
+    return numeric / 12;
+  }
+
+  if (billingCycle === 'weekly') {
+    return numeric * 4;
+  }
+
+  return numeric;
+};
+
 const computeMemberShare = (subscription, acceptedInvites, targetInvite) => {
   const fixedInviteShares = acceptedInvites
     .map((invite) => parseOptionalShare(invite.share_price_huf))
@@ -181,13 +195,15 @@ const computeMemberShare = (subscription, acceptedInvites, targetInvite) => {
 
   const fixedShare = parseOptionalShare(targetInvite.share_price_huf);
   const hasCustomShare = fixedShare !== null;
-  const sharePriceHuf = hasCustomShare ? fixedShare : flexibleShareHuf;
+  const cycleSharePriceHuf = hasCustomShare ? fixedShare : flexibleShareHuf;
+  const billingCycle = subscription.billing_cycle || 'monthly';
+  const monthlySharePriceHuf = toMonthlyAmount(cycleSharePriceHuf, billingCycle);
 
   const currency = String(subscription.currency || 'HUF').toUpperCase();
 
   if (currency === 'HUF') {
     return {
-      expectedAmount: roundByCurrency(sharePriceHuf, 'HUF'),
+      expectedAmount: roundByCurrency(monthlySharePriceHuf, 'HUF'),
       currency: 'HUF',
     };
   }
@@ -195,9 +211,11 @@ const computeMemberShare = (subscription, acceptedInvites, targetInvite) => {
   const rawPrice = Number(subscription.price);
 
   if (!hasCustomShare && totalPriceHuf > 0 && !Number.isNaN(rawPrice) && rawPrice > 0) {
-    const ratio = sharePriceHuf / totalPriceHuf;
+    const ratio = cycleSharePriceHuf / totalPriceHuf;
+    const monthlyOriginalAmount = toMonthlyAmount(rawPrice * ratio, billingCycle);
+
     return {
-      expectedAmount: roundByCurrency(rawPrice * ratio, currency),
+      expectedAmount: roundByCurrency(monthlyOriginalAmount, currency),
       currency,
     };
   }
@@ -206,13 +224,13 @@ const computeMemberShare = (subscription, acceptedInvites, targetInvite) => {
 
   if (!Number.isNaN(exchangeRate) && exchangeRate > 0) {
     return {
-      expectedAmount: roundByCurrency(sharePriceHuf / exchangeRate, currency),
+      expectedAmount: roundByCurrency(monthlySharePriceHuf / exchangeRate, currency),
       currency,
     };
   }
 
   return {
-    expectedAmount: roundByCurrency(sharePriceHuf, 'HUF'),
+    expectedAmount: roundByCurrency(monthlySharePriceHuf, 'HUF'),
     currency: 'HUF',
   };
 };
@@ -754,6 +772,49 @@ const createSubscriptionSettlementService = (deps = {}) => {
       }
 
       const computedShare = computeMemberShare(subscription, acceptedInvites, memberInvite);
+      const [ownerUserResult, memberUserResult] = await Promise.all([
+        fetchUserById(currentUserId),
+        fetchUserById(memberId),
+      ]);
+
+      const ownerName = getUserDisplayName(ownerUserResult?.data, 'A tulajdonos');
+      const amountText = formatAmountText(computedShare.expectedAmount, computedShare.currency);
+      const monthLabel = formatPeriodLabelHu(periodKey);
+
+      const pushResult = await pushToUser({
+        uid: String(memberId),
+        title: `Fizetési emlékeztető – ${subscription.name || 'Közös előfizetés'}`,
+        body: `${ownerName} barátságosan emlékeztet a(z) ${monthLabel} havi részedre: ${amountText} (${subscription.name || 'Előfizetés'}).`,
+        data: {
+          type: 'subscription_settlement_reminder',
+          subscriptionId: String(subscription.id),
+          periodKey,
+          memberId: String(memberId),
+        },
+      });
+
+      const successCount = Number(pushResult?.data?.successCount || 0);
+      const delivered = !pushResult?.error && successCount > 0;
+
+      if (!delivered) {
+        return {
+          data: {
+            ...buildMemberRecord({
+              periodKey,
+              memberId,
+              computedShare,
+              storedDoc: existingDoc,
+              user: memberUserResult?.data || null,
+              nowMs,
+            }),
+            delivered: false,
+            reason: pushResult?.error ? 'push_error' : 'no_push_token',
+            message: 'A tagnál jelenleg nincs aktív push értesítés beállítva.',
+          },
+          error: null,
+        };
+      }
+
       const nowTs = serverTimestamp();
       const payload = {
         subscriptionId: String(subscription.id),
@@ -771,27 +832,7 @@ const createSubscriptionSettlementService = (deps = {}) => {
       };
 
       await docRef.set(payload, { merge: true });
-      const [updatedSnap, ownerUserResult, memberUserResult] = await Promise.all([
-        docRef.get(),
-        fetchUserById(currentUserId),
-        fetchUserById(memberId),
-      ]);
-
-      const ownerName = getUserDisplayName(ownerUserResult?.data, 'A tulajdonos');
-      const amountText = formatAmountText(computedShare.expectedAmount, computedShare.currency);
-      const monthLabel = formatPeriodLabelHu(periodKey);
-
-      await pushToUser({
-        uid: String(memberId),
-        title: `Fizetési emlékeztető – ${subscription.name || 'Közös előfizetés'}`,
-        body: `${ownerName} barátságosan emlékeztet a(z) ${monthLabel} havi részedre: ${amountText} (${subscription.name || 'Előfizetés'}).`,
-        data: {
-          type: 'subscription_settlement_reminder',
-          subscriptionId: String(subscription.id),
-          periodKey,
-          memberId: String(memberId),
-        },
-      });
+      const updatedSnap = await docRef.get();
 
       const recipientUserIds = [
         String(subscription.user_id),
@@ -806,14 +847,18 @@ const createSubscriptionSettlementService = (deps = {}) => {
       });
 
       return {
-        data: buildMemberRecord({
-          periodKey,
-          memberId,
-          computedShare,
-          storedDoc: updatedSnap.exists ? updatedSnap.data() : { ...payload, lastRemindedAt: nowMs },
-          user: memberUserResult?.data || null,
-          nowMs,
-        }),
+        data: {
+          ...buildMemberRecord({
+            periodKey,
+            memberId,
+            computedShare,
+            storedDoc: updatedSnap.exists ? updatedSnap.data() : { ...payload, lastRemindedAt: nowMs },
+            user: memberUserResult?.data || null,
+            nowMs,
+          }),
+          delivered: true,
+          reason: null,
+        },
         error: null,
       };
     } catch (err) {

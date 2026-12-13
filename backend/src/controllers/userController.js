@@ -50,13 +50,19 @@ const stripPrivateProfileFields = (data) => {
     return data;
   }
 
-  const { payoutInfo, payout_info, ...rest } = data;
+  const { payoutInfo, payout_info, notification_settings, ...rest } = data;
 
   return rest;
 };
 
 const getUsers = async (req, res) => {
   try {
+    const authUserId = req.auth?.uid;
+
+    if (!authUserId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
     const { userId } = req.query;
     const { data, error } = await listUsers(userId);
 
@@ -64,7 +70,13 @@ const getUsers = async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
 
-    return res.json({ data: (data || []).map(stripPrivateProfileFields) });
+    const sanitizedUsers = (data || []).map((user) =>
+      String(user.id) === String(authUserId)
+        ? user
+        : pickFields(user, publicProfileFields)
+    );
+
+    return res.json({ data: sanitizedUsers });
   } catch (err) {
     return res.status(500).json({ error: 'Unexpected error' });
   }
@@ -100,7 +112,17 @@ const getUser = async (req, res) => {
 
 const deleteUser = async (req, res) => {
   try {
+    const authUserId = req.auth?.uid;
     const { id } = req.params;
+
+    if (!authUserId) {
+      return res.status(401).json({ error: 'Missing authenticated user' });
+    }
+
+    if (String(authUserId) !== String(id)) {
+      return res.status(403).json({ error: 'You can only delete your own account' });
+    }
+
     const { data, error } = await deleteUserById(id);
 
     if (error) {
@@ -111,7 +133,7 @@ const deleteUser = async (req, res) => {
   } catch (err) {
     return res.status(500).json({ error: 'Unexpected error' });
   }
-}
+};
 
 module.exports = {
   getUsers,

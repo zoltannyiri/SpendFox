@@ -1,5 +1,6 @@
 const { Server } = require('socket.io');
 const { admin } = require('./firestoreClient');
+const { getSubscriptionShareAccess } = require('./subscriptionShareService');
 
 let io = null;
 
@@ -18,6 +19,52 @@ const getTokenFromSocket = (socket) => {
   const [type, token] = header.split(' ');
 
   return type === 'Bearer' ? token : null;
+};
+
+const handleShareJoin = async (
+  socket,
+  { subscriptionId } = {},
+  { checkAccess = getSubscriptionShareAccess } = {}
+) => {
+  const userId = String(socket?.auth?.uid || '');
+
+  if (!userId || !subscriptionId) {
+    socket?.emit?.('share:error', {
+      subscriptionId: subscriptionId ? String(subscriptionId) : null,
+      error: 'Invalid share room request',
+    });
+    return false;
+  }
+
+  try {
+    const access = await checkAccess(userId, subscriptionId);
+
+    if (!access?.canAccess) {
+      console.log('[socket] unauthorized share:join rejected', {
+        userId,
+        subscriptionId: String(subscriptionId),
+      });
+      socket.emit('share:error', {
+        subscriptionId: String(subscriptionId),
+        error: 'You cannot access this shared subscription',
+      });
+      return false;
+    }
+
+    socket.join(`subscription_share:${String(subscriptionId)}`);
+    return true;
+  } catch (err) {
+    console.log('[socket] share:join failed', {
+      userId,
+      subscriptionId: String(subscriptionId),
+      error: err?.message || err,
+    });
+    socket.emit('share:error', {
+      subscriptionId: String(subscriptionId),
+      error: 'You cannot access this shared subscription',
+    });
+    return false;
+  }
 };
 
 const initSocketServer = (server) => {
@@ -51,10 +98,8 @@ const initSocketServer = (server) => {
     console.log(`[socket] user connected: ${userId}`);
     socket.emit('socket:ready', { userId });
 
-    socket.on('share:join', ({ subscriptionId } = {}) => {
-      if (subscriptionId) {
-        socket.join(`subscription_share:${String(subscriptionId)}`);
-      }
+    socket.on('share:join', async (payload = {}) => {
+      await handleShareJoin(socket, payload);
     });
 
     socket.on('share:leave', ({ subscriptionId } = {}) => {
@@ -118,5 +163,6 @@ const emitSubscriptionSettlementUpdated = ({
 module.exports = {
   emitMessageCreated,
   emitSubscriptionSettlementUpdated,
+  handleShareJoin,
   initSocketServer,
 };

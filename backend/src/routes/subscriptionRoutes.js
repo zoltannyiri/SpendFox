@@ -28,7 +28,7 @@ const { requireAuth } = require('../middlewares/authMiddleware');
 
 const router = express.Router();
 
-router.get('/subscriptions', getSubscriptions);
+router.get('/subscriptions', requireAuth, getSubscriptions);
 router.post('/subscriptions/bulk', requireAuth, createSubscriptionsBulk);
 router.post('/subscriptions/exchange-rates/refresh', requireAuth, refreshExchangeRates);
 router.get('/subscriptions/share-invites', requireAuth, getSubscriptionShareInvites);
@@ -50,9 +50,9 @@ router.get('/subscriptions/:id/share/messages', requireAuth, getSubscriptionShar
 router.post('/subscriptions/:id/share/messages', requireAuth, sendSubscriptionShareMessage);
 router.patch('/subscriptions/:id/share/participants/:participantUserId', requireAuth, updateSubscriptionShare);
 router.delete('/subscriptions/:id/share/participants/:participantUserId', requireAuth, removeSubscriptionShare);
-router.get('/subscriptions/:id', getSubscription);
-router.post('/subscriptions', createSubscription);
-router.patch('/subscriptions/:id', updateSubscription);
-router.delete('/subscriptions/:id', deleteSubscription);
+router.get('/subscriptions/:id', requireAuth, getSubscription);
+router.post('/subscriptions', requireAuth, createSubscription);
+router.patch('/subscriptions/:id', requireAuth, updateSubscription);
+router.delete('/subscriptions/:id', requireAuth, deleteSubscription);
 
 module.exports = router;

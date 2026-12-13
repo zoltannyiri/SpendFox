@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
+  AppState,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import QRCode from 'react-native-qrcode-svg';
 import Svg, { Path } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
@@ -146,6 +147,17 @@ export default function SubscriptionShareScreen() {
     }
   }, [subscriptionId]);
 
+  useEffect(() => {
+    const incomingPeriod = route.params?.periodKey;
+
+    if (
+      typeof incomingPeriod === 'string' &&
+      /^\d{4}-(0[1-9]|1[0-2])$/.test(incomingPeriod)
+    ) {
+      setPeriodKey(incomingPeriod);
+    }
+  }, [route.params?.periodKey]);
+
   useFocusEffect(
     useCallback(() => {
       loadOverview();
@@ -159,18 +171,51 @@ export default function SubscriptionShareScreen() {
     }, [loadSettlements, periodKey])
   );
 
-  useEffect(() => {
-    if (!subscriptionId || loading) {
-      return undefined;
-    }
+  useFocusEffect(
+    useCallback(() => {
+      if (!subscriptionId) {
+        return undefined;
+      }
 
-    const intervalId = setInterval(() => {
-      loadMessages({ silent: true });
-      loadSettlements({ silent: true, targetPeriod: periodKey });
-    }, 4000);
+      let intervalId = null;
 
-    return () => clearInterval(intervalId);
-  }, [loadMessages, loadSettlements, loading, periodKey, subscriptionId]);
+      const startPolling = () => {
+        if (intervalId) {
+          return;
+        }
+        intervalId = setInterval(() => {
+          loadMessages({ silent: true });
+          loadSettlements({ silent: true, targetPeriod: periodKey });
+        }, 15000);
+      };
+
+      const stopPolling = () => {
+        if (intervalId) {
+          clearInterval(intervalId);
+          intervalId = null;
+        }
+      };
+
+      if (AppState.currentState === 'active') {
+        startPolling();
+      }
+
+      const appStateSub = AppState.addEventListener('change', (nextState) => {
+        if (nextState === 'active') {
+          loadMessages({ silent: true });
+          loadSettlements({ silent: true, targetPeriod: periodKey });
+          startPolling();
+        } else {
+          stopPolling();
+        }
+      });
+
+      return () => {
+        stopPolling();
+        appStateSub.remove();
+      };
+    }, [loadMessages, loadSettlements, periodKey, subscriptionId])
+  );
 
   const handlePrevMonth = () => {
     setPeriodKey((current) => shiftPeriodKey(current, -1));
@@ -255,12 +300,21 @@ export default function SubscriptionShareScreen() {
 
     try {
       setSettlementBusy(true);
-      await axios.post(
+      const response = await axios.post(
         `/subscriptions/${subscriptionId}/share/settlements/${member.memberId}/remind`,
         { periodKey }
       );
+      const result = response.data?.data;
       await loadSettlements({ silent: true, targetPeriod: periodKey });
-      Alert.alert('Emlékeztető elküldve', 'Push értesítést küldtünk a tagnak.');
+
+      if (result?.delivered === false) {
+        Alert.alert(
+          'Nem kézbesíthető',
+          result?.message || 'A tagnál jelenleg nincs aktív push értesítés beállítva.'
+        );
+      } else {
+        Alert.alert('Emlékeztető elküldve', 'Push értesítést küldtünk a tagnak.');
+      }
     } catch (err) {
       Alert.alert(
         'Emlékeztető',
@@ -319,7 +373,6 @@ export default function SubscriptionShareScreen() {
       setInviteLink({
         token,
         deepLink,
-        qrUrl: `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=16&data=${encodeURIComponent(deepLink)}`,
       });
       setInviteModalOpen(true);
     } catch (err) {
@@ -616,13 +669,16 @@ export default function SubscriptionShareScreen() {
               </Pressable>
             </View>
 
-            {inviteLink?.qrUrl ? (
+            {inviteLink?.deepLink ? (
               <View className="mt-5 items-center rounded-[28px] bg-[#f7f8fa] p-5">
-                <Image
-                  source={{ uri: inviteLink.qrUrl }}
-                  className="h-[260px] w-[260px] rounded-3xl"
-                  resizeMode="contain"
-                />
+                <View className="rounded-3xl bg-white p-4">
+                  <QRCode
+                    value={inviteLink.deepLink}
+                    size={228}
+                    color="#111111"
+                    backgroundColor="#ffffff"
+                  />
+                </View>
                 <Text className="mt-4 text-center text-xs font-bold text-neutral-500">
                   {inviteLink.deepLink}
                 </Text>

@@ -393,6 +393,17 @@ function formatMoney(value, currency = 'HUF') {
 }
 
 function getPriceInHuf(item) {
+  const sharePrice = Number(item.my_share_price_huf);
+
+  if (
+    item.my_share_price_huf !== undefined &&
+    item.my_share_price_huf !== null &&
+    item.my_share_price_huf !== '' &&
+    !Number.isNaN(sharePrice)
+  ) {
+    return sharePrice;
+  }
+
   const convertedPrice = Number(item.price_huf);
 
   if (!Number.isNaN(convertedPrice)) {

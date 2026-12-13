@@ -269,8 +269,13 @@ export function formatMnbValidityTimestamp(periodKey, referenceDate = new Date()
   const year = targetDate.getFullYear();
   const month = String(targetDate.getMonth() + 1).padStart(2, '0');
   const day = String(targetDate.getDate()).padStart(2, '0');
+  const offsetMinutes = -targetDate.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const absOffset = Math.abs(offsetMinutes);
+  const offsetHours = String(Math.floor(absOffset / 60)).padStart(2, '0');
+  const offsetMins = String(absOffset % 60).padStart(2, '0');
 
-  return `${year}${month}${day}235959+0100`;
+  return `${year}${month}${day}235959${sign}${offsetHours}${offsetMins}`;
 }
 
 /**

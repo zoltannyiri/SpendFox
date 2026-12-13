@@ -145,6 +145,54 @@ describe('subscriptionSettlementService – share calculation & lazy init', () =
     });
   });
 
+  it('normalizes yearly subscriptions (/12) and weekly subscriptions (*4) to monthly amounts', () => {
+    const yearlyHuf = {
+      id: 3,
+      price: 24000,
+      price_huf: 24000,
+      currency: 'HUF',
+      billing_cycle: 'yearly',
+    };
+    const yearlyEur = {
+      id: 4,
+      price: 120,
+      price_huf: 48000,
+      currency: 'EUR',
+      exchange_rate_to_huf: 400,
+      billing_cycle: 'yearly',
+    };
+    const weeklyHuf = {
+      id: 5,
+      price: 1000,
+      price_huf: 1000,
+      currency: 'HUF',
+      billing_cycle: 'weekly',
+    };
+    const oneMember = [{ receiver_id: '2', status: 'accepted' }];
+    const customYearlyMember = [{ receiver_id: '2', status: 'accepted', share_price_huf: 12000 }];
+
+    // 24000 / 2 people / 12 months = 1000 Ft/month
+    assert.deepEqual(computeMemberShare(yearlyHuf, oneMember, oneMember[0]), {
+      expectedAmount: 1000,
+      currency: 'HUF',
+    });
+    // Custom yearly share 12000 Ft/yr -> 1000 Ft/month
+    assert.deepEqual(computeMemberShare(yearlyHuf, customYearlyMember, customYearlyMember[0]), {
+      expectedAmount: 1000,
+      currency: 'HUF',
+    });
+    // 120 EUR / 2 people / 12 months = 5 EUR/month
+    assert.deepEqual(computeMemberShare(yearlyEur, oneMember, oneMember[0]), {
+      expectedAmount: 5,
+      currency: 'EUR',
+    });
+    // 1000 Ft/wk / 2 people * 4 weeks = 2000 Ft/month
+    assert.deepEqual(computeMemberShare(weeklyHuf, oneMember, oneMember[0]), {
+      expectedAmount: 2000,
+      currency: 'HUF',
+    });
+  });
+
   it('lazy-initializes missing monthly settlement records as pending and exposes owner payoutInfo to active members', async () => {
     const { member1Id, service } = createFixture();
     const res = await service.getMonthlySettlements(member1Id, '42', '2026-12');
@@ -264,6 +312,7 @@ describe('subscriptionSettlementService – full lifecycle & 24h remind rate lim
 
     const first = await service.remindSettlementMember(ownerId, '42', member1Id, { periodKey: '2026-12' });
     assert.equal(first.error, null);
+    assert.equal(first.data.delivered, true);
     assert.equal(first.data.canRemind, false);
     assert.ok(first.data.nextRemindAt);
     assert.equal(pushes.length, 1);
@@ -286,6 +335,50 @@ describe('subscriptionSettlementService – full lifecycle & 24h remind rate lim
     advanceMs(23 * 60 * 60 * 1000);
     const allowedAgain = await service.remindSettlementMember(ownerId, '42', member1Id, { periodKey: '2026-12' });
     assert.equal(allowedAgain.error, null);
+    assert.equal(allowedAgain.data.delivered, true);
     assert.equal(pushes.length, 3); // 1st remind + 1 confirm + 2nd remind
+  });
+
+  it('does NOT lock 24h cooldown or save lastRemindedAt when member has no push token (successCount: 0)', async () => {
+    const subscription = {
+      id: 42,
+      user_id: 1,
+      name: 'Spotify Family',
+      price: 3000,
+      price_huf: 3000,
+      currency: 'HUF',
+      billing_cycle: 'monthly',
+    };
+    const store = createInMemoryStore();
+    const nowMs = new Date('2026-12-11T10:00:00.000Z').getTime();
+
+    const service = createSubscriptionSettlementService({
+      getSubscriptionShareAccess: async () => ({ subscription, role: 'owner', canAccess: true }),
+      getUserById: async (uid) => ({ data: { id: Number(uid), full_name: `User ${uid}` }, error: null }),
+      listAcceptedInvites: async () => [
+        { id: 10, subscription_id: '42', owner_user_id: '1', receiver_id: '2', status: 'accepted' },
+      ],
+      getSettlementsCollection: () => store.collection(),
+      sendPushToUser: async () => ({
+        data: { successCount: 0, failureCount: 0, message: 'No push tokens registered' },
+        error: null,
+      }),
+      emitSubscriptionSettlementUpdated: () => {},
+      now: () => nowMs,
+      serverTimestamp: () => nowMs,
+    });
+
+    const first = await service.remindSettlementMember('1', '42', '2', { periodKey: '2026-12' });
+    assert.equal(first.error, null);
+    assert.equal(first.data.delivered, false);
+    assert.equal(first.data.reason, 'no_push_token');
+    assert.equal(first.data.lastRemindedAt, null);
+    assert.equal(first.data.canRemind, true);
+    assert.equal(store.docs.has('2026-12_2'), false);
+
+    // Calling again immediately is NOT blocked by 429 because nothing was delivered
+    const retry = await service.remindSettlementMember('1', '42', '2', { periodKey: '2026-12' });
+    assert.equal(retry.error, null);
+    assert.equal(retry.data.delivered, false);
   });
 });

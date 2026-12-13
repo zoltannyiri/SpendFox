@@ -9,6 +9,7 @@ import {
   formatCurrencyAmount,
   formatHungarianAccountNumber,
   formatIbanForDisplay,
+  formatMnbValidityTimestamp,
   formatPeriodLabel,
   getCurrentPeriodKey,
   hasAnyPayoutInfo,
@@ -125,7 +126,7 @@ describe('paymentHelpers', () => {
       expect(lines[4]).toBe('Kovács Péter');
       expect(lines[5]).toBe('HU42117730161111101800000000');
       expect(lines[6]).toBe('HUF1250');
-      expect(lines[7]).toBe('20261231235959+0100');
+      expect(lines[7]).toMatch(/^20261231235959[+-]\d{4}$/);
       expect(lines[8]).toBe('');
       expect(lines[9]).toBe('SpendFox Spotify 2026-12');
     });
@@ -144,7 +145,25 @@ describe('paymentHelpers', () => {
 
       const lines = payload.split('\n');
       expect(lines[4]).toHaveLength(70);
-      expect(lines[7]).toBe('20261231235959+0100');
+      expect(lines[7]).toMatch(/^20261231235959[+-]\d{4}$/);
+    });
+
+    test('formatMnbValidityTimestamp computes dynamic ±HHMM timezone offset for both winter and summer dates', () => {
+      const winterTs = formatMnbValidityTimestamp('2026-12', new Date(2026, 11, 1));
+      const summerTs = formatMnbValidityTimestamp('2026-07', new Date(2026, 6, 1));
+
+      expect(winterTs).toMatch(/^20261231235959[+-]\d{4}$/);
+      expect(summerTs).toMatch(/^20260731235959[+-]\d{4}$/);
+
+      const expectedOffset = (date) => {
+        const mins = -date.getTimezoneOffset();
+        const sign = mins >= 0 ? '+' : '-';
+        const abs = Math.abs(mins);
+        return `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}${String(abs % 60).padStart(2, '0')}`;
+      };
+
+      expect(winterTs.slice(-5)).toBe(expectedOffset(new Date(2026, 11, 31, 23, 59, 59)));
+      expect(summerTs.slice(-5)).toBe(expectedOffset(new Date(2026, 6, 31, 23, 59, 59)));
     });
 
     test('returns null for HUF if beneficiary name or Hungarian IBAN is missing', () => {
