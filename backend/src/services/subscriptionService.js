@@ -3,6 +3,7 @@ const { getNextId } = require('./counterService');
 const { convertPriceToHuf } = require('./exchangeRateService');
 const { resolveBrandLogoUrl } = require('./brandLogoService');
 const { enrichSubscriptionWithShare } = require('./subscriptionShareService');
+const { formatDateOnly, getNextBillingDate } = require('./subscriptionReminderService');
 
 const subscriptionsCollection = db.collection('subscriptions');
 const exchangeRefreshCollection = db.collection('exchange_rate_refreshes');
@@ -140,17 +141,17 @@ const filterSubscriptions = (subscriptions, options) => {
   });
 };
 
-const getPriceInHuf = (subscription) => {
-  const sharePrice = Number(subscription.my_share_price_huf);
+const getFullPriceInHuf = (subscription) => {
+  if (
+    subscription.price_huf !== undefined &&
+    subscription.price_huf !== null &&
+    subscription.price_huf !== ''
+  ) {
+    const convertedPrice = Number(subscription.price_huf);
 
-  if (!Number.isNaN(sharePrice)) {
-    return sharePrice;
-  }
-
-  const convertedPrice = Number(subscription.price_huf);
-
-  if (!Number.isNaN(convertedPrice)) {
-    return convertedPrice;
+    if (!Number.isNaN(convertedPrice)) {
+      return convertedPrice;
+    }
   }
 
   if ((subscription.currency || 'HUF') === 'HUF') {
@@ -160,35 +161,117 @@ const getPriceInHuf = (subscription) => {
   return 0;
 };
 
+const getPriceInHuf = (subscription) => {
+  if (
+    subscription.my_share_price_huf !== undefined &&
+    subscription.my_share_price_huf !== null &&
+    subscription.my_share_price_huf !== ''
+  ) {
+    const sharePrice = Number(subscription.my_share_price_huf);
+
+    if (!Number.isNaN(sharePrice)) {
+      return sharePrice;
+    }
+  }
+
+  return getFullPriceInHuf(subscription);
+};
+
+const toMonthlyAmount = (amount, billingCycle) => {
+  const numeric = Number(amount) || 0;
+
+  if (billingCycle === 'yearly') {
+    return numeric / 12;
+  }
+
+  if (billingCycle === 'weekly') {
+    return numeric * 4;
+  }
+
+  return numeric;
+};
+
+const isSubscriptionOwner = (subscription, viewerId) => {
+  if (!viewerId) {
+    return true;
+  }
+
+  const ownerId = subscription?.owner_user_id ?? subscription?.user_id;
+
+  if (ownerId === undefined || ownerId === null || ownerId === '') {
+    return true;
+  }
+
+  return String(ownerId) === String(viewerId);
+};
+
 const getTodayKey = () => new Date().toISOString().slice(0, 10);
 
-const buildSubscriptionsSummary = (subscriptions) =>
-  subscriptions.reduce(
-    (summary, subscription) => {
+const buildSubscriptionsSummary = (subscriptions, viewerId = null, today = undefined) => {
+  const summary = (subscriptions || []).reduce(
+    (acc, subscription) => {
       if (subscription.is_active === false) {
-        return summary;
+        return {
+          ...acc,
+          inactiveCount: acc.inactiveCount + 1,
+        };
       }
 
-      const price = getPriceInHuf(subscription);
-      const monthlyPrice =
-        subscription.billing_cycle === 'yearly'
-          ? price / 12
-          : subscription.billing_cycle === 'weekly'
-            ? price * 4
-            : price;
+      const myShareMonthly = toMonthlyAmount(getPriceInHuf(subscription), subscription.billing_cycle);
+      const fullMonthly = toMonthlyAmount(getFullPriceInHuf(subscription), subscription.billing_cycle);
+      const isShared = Boolean(subscription.is_shared);
+      const isOwner = isSubscriptionOwner(subscription, viewerId);
+      const savingsMonthly = isShared ? Math.max(fullMonthly - myShareMonthly, 0) : 0;
+      const incomingMonthly = isShared && isOwner ? savingsMonthly : 0;
+      const grossMonthly = isOwner ? myShareMonthly + incomingMonthly : myShareMonthly;
+
+      const candidateDate = getNextBillingDate(subscription, today);
+      const earliestDate =
+        candidateDate && (!acc._earliestDate || candidateDate < acc._earliestDate)
+          ? candidateDate
+          : acc._earliestDate;
+
+      const monthlyTotal = acc.monthlyTotal + myShareMonthly;
+      const grossMonthlyTotal = acc.grossMonthlyTotal + grossMonthly;
+      const incomingMonthlyTotal = acc.incomingMonthlyTotal + incomingMonthly;
+      const sharedSavingsMonthly = acc._sharedSavingsMonthly + savingsMonthly;
 
       return {
-        monthlyTotal: summary.monthlyTotal + monthlyPrice,
-        yearlyTotal: summary.yearlyTotal + monthlyPrice * 12,
-        activeCount: summary.activeCount + 1,
+        monthlyTotal,
+        yearlyTotal: monthlyTotal * 12,
+        grossMonthlyTotal,
+        incomingMonthlyTotal,
+        sharedSavingsYearly: sharedSavingsMonthly * 12,
+        activeCount: acc.activeCount + 1,
+        inactiveCount: acc.inactiveCount,
+        _sharedSavingsMonthly: sharedSavingsMonthly,
+        _earliestDate: earliestDate,
       };
     },
     {
       monthlyTotal: 0,
       yearlyTotal: 0,
+      grossMonthlyTotal: 0,
+      incomingMonthlyTotal: 0,
+      sharedSavingsYearly: 0,
       activeCount: 0,
+      inactiveCount: 0,
+      _sharedSavingsMonthly: 0,
+      _earliestDate: null,
     }
   );
+
+  return {
+    monthlyTotal: summary.monthlyTotal,
+    yearlyTotal: summary.yearlyTotal,
+    grossMonthlyTotal: summary.grossMonthlyTotal,
+    incomingMonthlyTotal: summary.incomingMonthlyTotal,
+    sharedSavingsYearly: summary.sharedSavingsYearly,
+    activeCount: summary.activeCount,
+    inactiveCount: summary.inactiveCount,
+    nextBillingDate: summary._earliestDate ? formatDateOnly(summary._earliestDate) : null,
+  };
+};
 
 const listSubscriptions = async (userId, options = {}) => {
   try {
@@ -263,7 +346,7 @@ const listSubscriptions = async (userId, options = {}) => {
             total: filteredData.length,
           }
         : undefined,
-      summary: includeSummary ? buildSubscriptionsSummary(filteredData) : undefined,
+      summary: includeSummary ? buildSubscriptionsSummary(filteredData, userId) : undefined,
     };
   } catch (err) {
     return { data: null, error: toServiceError(err) };
@@ -450,6 +533,7 @@ const getSubscriptionById = async (id, viewerId = null) => {
 };
 
 module.exports = {
+  buildSubscriptionsSummary,
   listSubscriptions,
   getSubscriptionById,
   createSubscription,

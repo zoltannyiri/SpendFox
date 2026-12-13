@@ -15,6 +15,20 @@ import { useFocusEffect } from '@react-navigation/native';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import BottomNavigation from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import {
+  computeDashboardSummary,
+  formatDateIso,
+  formatMoney,
+  getBillingCycleLabel,
+  getCategoryLabel,
+  getFullPriceInHuf,
+  getMySharePriceInHuf,
+  getNextBillingDate,
+  getSharedParticipantCount,
+  getTrialEndDate,
+  resolveSubscriptionLogoUrl,
+  startOfDay,
+} from '../../utils/subscriptionHelpers';
 
 const storage = new MMKV();
 
@@ -63,7 +77,6 @@ export default function SubscriptionsScreen({ navigation }) {
   const [statusFilter, setStatusFilter] = useState('active');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [billingCycleFilter, setBillingCycleFilter] = useState('all');
-  const [selectedSubscriptionId, setSelectedSubscriptionId] = useState(null);
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
@@ -73,49 +86,20 @@ export default function SubscriptionsScreen({ navigation }) {
     return () => clearTimeout(timeoutId);
   }, [searchText]);
 
-  const activeSubscriptions = useMemo(
-    () => subscriptions.filter((item) => item.is_active !== false),
-    [subscriptions]
-  );
+  const loadedSummary = useMemo(() => computeDashboardSummary(subscriptions), [subscriptions]);
 
-  const loadedTotalMonthly = useMemo(
-    () =>
-      activeSubscriptions.reduce((sum, item) => {
-        const price = getPriceInHuf(item);
+  const totalMonthly = summary?.monthlyTotal ?? loadedSummary.netMonthlyTotal;
+  const totalYearly = summary?.yearlyTotal ?? loadedSummary.netYearlyTotal;
+  const grossMonthly = summary?.grossMonthlyTotal ?? loadedSummary.grossMonthlyTotal;
+  const incomingMonthly = summary?.incomingMonthlyTotal ?? loadedSummary.incomingMonthlyTotal;
+  const nextBillingLabel = useMemo(() => {
+    if (summary?.nextBillingDate) {
+      return summary.nextBillingDate;
+    }
 
-        if (item.billing_cycle === 'yearly') {
-          return sum + price / 12;
-        }
+    return getNextBillingLabel(subscriptions);
+  }, [subscriptions, summary?.nextBillingDate]);
 
-        if (item.billing_cycle === 'weekly') {
-          return sum + price * 4;
-        }
-
-        return sum + price;
-      }, 0),
-    [activeSubscriptions]
-  );
-
-  const loadedTotalYearly = useMemo(
-    () =>
-      activeSubscriptions.reduce((sum, item) => {
-        const price = getPriceInHuf(item);
-
-        if (item.billing_cycle === 'monthly') {
-          return sum + price * 12;
-        }
-
-        if (item.billing_cycle === 'weekly') {
-          return sum + price * 52;
-        }
-
-        return sum + price;
-      }, 0),
-    [activeSubscriptions]
-  );
-
-  const totalMonthly = summary?.monthlyTotal ?? loadedTotalMonthly;
-  const totalYearly = summary?.yearlyTotal ?? loadedTotalYearly;
   const categoryOptions = useMemo(
     () => [
       { code: 'all', name: 'Minden kategória' },
@@ -148,7 +132,6 @@ export default function SubscriptionsScreen({ navigation }) {
         setLoadingMore(true);
       } else {
         setLoading(true);
-        setSelectedSubscriptionId(null);
       }
       setErrorText('');
 
@@ -247,11 +230,18 @@ export default function SubscriptionsScreen({ navigation }) {
             <View className="flex-row items-start justify-between">
               <View className="flex-1 pr-4">
                 <Text className="text-sm font-bold text-white/80">
-                  Havi előfizetések összesen
+                  {incomingMonthly > 0
+                    ? 'Havi nettó költséged'
+                    : 'Havi előfizetések összesen'}
                 </Text>
                 <Text className="mt-1 text-4xl font-extrabold text-white">
                   {formatMoney(totalMonthly)}
                 </Text>
+                {incomingMonthly > 0 ? (
+                  <Text className="mt-1.5 text-xs font-semibold text-white/85">
+                    Levonva: {formatMoney(grossMonthly)} · Visszajár: +{formatMoney(incomingMonthly)}
+                  </Text>
+                ) : null}
               </View>
 
               <View className="h-14 w-14 items-center justify-center rounded-2xl bg-white/15">
@@ -262,7 +252,7 @@ export default function SubscriptionsScreen({ navigation }) {
             <View className="mt-5 flex-row">
               <SummaryPill label="Éves összesen" value={formatMoney(totalYearly)} />
               <View className="w-3" />
-              <SummaryPill label="Következő" value={getNextBillingLabel(subscriptions)} />
+              <SummaryPill label="Következő" value={nextBillingLabel} />
             </View>
           </View>
 
@@ -299,7 +289,7 @@ export default function SubscriptionsScreen({ navigation }) {
                 </Text>
                 <Pressable
                   className="mt-5 rounded-full bg-black px-5 py-3"
-                  onPress={loadSubscriptions}
+                  onPress={() => loadSubscriptions()}
                 >
                   <Text className="text-sm font-extrabold text-white">Újrapróbálom</Text>
                 </Pressable>
@@ -323,34 +313,16 @@ export default function SubscriptionsScreen({ navigation }) {
             ) : (
               <>
                 {subscriptions.map((item) => (
-                  <React.Fragment key={String(item.id)}>
-                    <SubscriptionCard
-                      subscription={item}
-                      isOpen={String(selectedSubscriptionId) === String(item.id)}
-                      onOpenDetails={() =>
-                        setSelectedSubscriptionId((currentId) =>
-                          String(currentId) === String(item.id) ? null : item.id
-                        )
-                      }
-                    />
-                    {String(selectedSubscriptionId) === String(item.id) ? (
-                      <SubscriptionDetailCard
-                        subscription={item}
-                        onClose={() => setSelectedSubscriptionId(null)}
-                        onEdit={() =>
-                          navigation.navigate('SubscriptionsForm', {
-                            subscription: item,
-                          })
-                        }
-                        onOpenShare={() =>
-                          navigation.navigate('SubscriptionShare', {
-                            subscription: item,
-                            subscriptionId: item.id,
-                          })
-                        }
-                      />
-                    ) : null}
-                  </React.Fragment>
+                  <SubscriptionCard
+                    key={String(item.id)}
+                    subscription={item}
+                    onPress={() =>
+                      navigation.navigate('SubscriptionsShow', {
+                        subscription: item,
+                        subscriptionId: item.id,
+                      })
+                    }
+                  />
                 ))}
 
                 {loadingMore ? (
@@ -482,133 +454,30 @@ function FilterChip({ active, label, onPress }) {
   );
 }
 
-function SubscriptionDetailCard({ subscription, onClose, onEdit, onOpenShare }) {
-  const currency = subscription.currency || 'HUF';
-  const annualPrice = getAnnualPriceInHuf(subscription);
-  const nextBillingDate = getNextBillingDate(subscription, startOfDay(new Date()));
-  const categoryLabel = getCategoryLabel(subscription.category);
-  const rate = Number(subscription.exchange_rate_to_huf);
-  const hasRate = currency !== 'HUF' && !Number.isNaN(rate) && rate > 0;
-  const sharedParticipantCount = getSharedParticipantCount(subscription);
-  const mySharePrice = getSharedSharePrice(subscription);
-  const trialEndDate = subscription.trial_enabled && subscription.trial_end_date
-    ? parseDateValue(subscription.trial_end_date)
-    : null;
-
-  return (
-    <View className="mb-4 rounded-[30px] bg-white p-5" style={cardShadow}>
-      <View className="flex-row items-start justify-between">
-        <View className="flex-1 pr-4">
-          <Text className="text-xs font-extrabold uppercase text-neutral-400">
-            Részletek
-          </Text>
-          <Text className="mt-1 text-2xl font-extrabold text-black" numberOfLines={1}>
-            {subscription.name || 'Névtelen előfizetés'}
-          </Text>
-          <Text className="mt-1 text-sm font-bold text-[#0ca9f2]">
-            {categoryLabel} · {getBillingCycleLabel(subscription.billing_cycle)}
-          </Text>
-        </View>
-        <Pressable className="rounded-full bg-[#f3f5f8] px-3 py-2" onPress={onClose}>
-          <Text className="text-xs font-extrabold text-neutral-600">Bezár</Text>
-        </Pressable>
-      </View>
-
-      <View className="mt-5 flex-row flex-wrap justify-between">
-        {!trialEndDate && (
-          <DetailStat label="Következő fizetés" value={formatDateOnly(nextBillingDate)} />
-        )}
-        <DetailStat label="Éves becslés" value={formatMoney(annualPrice)} />
-        <DetailStat label="Eredeti ár" value={formatMoney(subscription.price, currency)} />
-        <DetailStat
-          label="Árfolyam"
-          value={hasRate ? `1 ${currency} = ${Math.round(rate)} Ft` : 'HUF'}
-        />
-        {trialEndDate ? (
-          <DetailStat label="Próbaidő vége" value={formatDateOnly(trialEndDate)} />
-        ) : null}
-      </View>
-
-      {/* <View className="mt-4 rounded-2xl bg-[#f3f5f8] px-4 py-3">
-        <Text className="text-xs font-bold text-neutral-500">Értesítés státusz</Text>
-        <Text className="mt-1 text-sm font-extrabold text-black">
-          Profilbeállítás szerint
-        </Text>
-      </View> */}
-
-      {subscription.is_shared ? (
-        <View className="mt-2 rounded-2xl bg-[#eef7ff] px-4 py-4">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 pr-4">
-              <Text className="text-sm font-extrabold text-black">Megosztott előfizetés</Text>
-              <Text className="mt-1 text-xs font-semibold leading-5 text-neutral-500">
-                Résztvevők, saját részek, státuszok és közös chat.
-              </Text>
-              <Text className="mt-2 text-xs font-extrabold text-[#0ca9f2]">
-                Saját részed: {formatMoney(mySharePrice)}
-              </Text>
-            </View>
-            <Text className="rounded-full bg-white px-3 py-2 text-xs font-extrabold text-[#0ca9f2]">
-              {sharedParticipantCount} fő
-            </Text>
-          </View>
-          <Pressable className="mt-4 rounded-2xl bg-[#0ca9f2] py-4" onPress={onOpenShare}>
-            <Text className="text-center text-sm font-extrabold text-white">
-              Közös oldal megnyitása
-            </Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      <Pressable className="mt-4 rounded-2xl bg-black py-4" onPress={onEdit}>
-        <Text className="text-center text-sm font-extrabold text-white">Módosítás</Text>
-      </Pressable>
-    </View>
-  );
-}
-
-function DetailStat({ label, value }) {
-  return (
-    <View className="mb-3 w-[48%] rounded-2xl bg-[#f3f5f8] px-4 py-3">
-      <Text className="text-xs font-bold text-neutral-500">{label}</Text>
-      <Text className="mt-1 text-base font-extrabold text-black" numberOfLines={1}>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-function SubscriptionCard({ subscription, isOpen, onOpenDetails }) {
+function SubscriptionCard({ subscription, onPress }) {
   const name = subscription.name || 'Névtelen előfizetés';
   const currency = subscription.currency || 'HUF';
-  const priceHuf = getPriceInHuf(subscription);
+  const priceHuf = getFullPriceInHuf(subscription);
   const categoryLabel = getCategoryLabel(subscription.category);
   const billingCycle = getBillingCycleLabel(subscription.billing_cycle);
-  const logoUrl = subscription.logo_url;
+  const logoUrl = resolveSubscriptionLogoUrl(subscription);
   const sharedParticipantCount = getSharedParticipantCount(subscription);
-  const mySharePrice = getSharedSharePrice(subscription);
-  const trialEndDate = subscription.trial_enabled && subscription.trial_end_date
-    ? parseDateValue(subscription.trial_end_date)
-    : null;
-  const computedNextBillingDate = getNextBillingDate(subscription, startOfDay(new Date()));
+  const mySharePrice = getMySharePriceInHuf(subscription);
+  const today = startOfDay(new Date());
+  const trialEndDate = getTrialEndDate(subscription, today);
+  const computedNextBillingDate = getNextBillingDate(subscription, today);
   const nextBilling = computedNextBillingDate
-    ? `Következő fizetés: ${formatDateOnly(computedNextBillingDate)}`
+    ? `Következő fizetés: ${formatDateIso(computedNextBillingDate)}`
     : '';
   const trialLabel = trialEndDate
-    ? `Próbaidő vége: ${formatDateOnly(trialEndDate)}`
+    ? `Próbaidő vége: ${formatDateIso(trialEndDate)}`
     : '';
 
   return (
     <Pressable
-      className={`mb-3 flex-row items-center rounded-[26px] px-4 py-4 ${
-        isOpen ? 'bg-[#eef7ff]' : 'bg-white'
-      }`}
-      style={({ pressed }) => [
-        cardShadow,
-        isOpen && { borderWidth: 1, borderColor: '#0ca9f2' },
-        pressed && { opacity: 0.88 },
-      ]}
-      onPress={onOpenDetails}
+      className="mb-3 flex-row items-center rounded-[26px] bg-white px-4 py-4"
+      style={({ pressed }) => [cardShadow, pressed && { opacity: 0.88 }]}
+      onPress={onPress}
     >
       <SubscriptionLogo logoUrl={logoUrl} />
 
@@ -652,9 +521,7 @@ function SubscriptionCard({ subscription, isOpen, onOpenDetails }) {
             </Text>
           </>
         ) : null}
-        <Text className="mt-2 text-xs font-extrabold text-neutral-400">
-          {isOpen ? 'Bezár' : 'Részletek'}
-        </Text>
+        <Text className="mt-2 text-xs font-extrabold text-neutral-400">Részletek ›</Text>
       </View>
     </Pressable>
   );
@@ -672,7 +539,9 @@ function SummaryPill({ label, value }) {
   return (
     <View className="flex-1 rounded-2xl bg-white/15 px-4 py-3">
       <Text className="text-xs font-bold text-white/75">{label}</Text>
-      <Text className="mt-1 text-lg font-extrabold text-white">{value}</Text>
+      <Text className="mt-1 text-lg font-extrabold text-white" numberOfLines={1}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -696,224 +565,15 @@ function SubscriptionLogo({ logoUrl }) {
   );
 }
 
-function formatMoney(value, currency = 'HUF') {
-  const amount = Number(value) || 0;
-
-  if (currency === 'HUF') {
-    return `${Math.round(amount).toLocaleString('hu-HU')} Ft`;
-  }
-
-  return `${amount.toLocaleString('hu-HU')} ${currency}`;
-}
-
-function getPriceInHuf(item) {
-  const convertedPrice = Number(item.price_huf);
-
-  if (!Number.isNaN(convertedPrice)) {
-    return convertedPrice;
-  }
-
-  if ((item.currency || 'HUF') === 'HUF') {
-    return Number(item.price) || 0;
-  }
-
-  return 0;
-}
-
-function getSharedParticipantCount(item) {
-  const explicitCount = Number(
-    item.accepted_participant_count ??
-      item.participant_count ??
-      item.shared_participant_count
-  );
-
-  if (!Number.isNaN(explicitCount) && explicitCount > 0) {
-    return explicitCount;
-  }
-
-  if (Array.isArray(item.participants) && item.participants.length > 0) {
-    return item.participants.filter(
-      (participant) => participant.status === 'accepted' || participant.is_owner
-    ).length;
-  }
-
-  return item.is_shared ? 2 : 1;
-}
-
-function getSharedSharePrice(item) {
-  const sharePrice = Number(item.my_share_price_huf ?? item.share_price_huf);
-
-  if (!Number.isNaN(sharePrice) && sharePrice >= 0) {
-    return sharePrice;
-  }
-
-  if (item.is_shared) {
-    return getPriceInHuf(item) / Math.max(getSharedParticipantCount(item), 1);
-  }
-
-  return getPriceInHuf(item);
-}
-
-function getAnnualPriceInHuf(item) {
-  const price = getPriceInHuf(item);
-
-  if (item.billing_cycle === 'monthly') {
-    return price * 12;
-  }
-
-  if (item.billing_cycle === 'weekly') {
-    return price * 52;
-  }
-
-  return price;
-}
-
-function getBillingCycleLabel(value) {
-  if (value === 'yearly') {
-    return 'Éves';
-  }
-
-  if (value === 'weekly') {
-    return 'Heti';
-  }
-
-  return 'Havi';
-}
-
-function getCategoryLabel(value) {
-  const categories = {
-    streaming: 'Streaming',
-    work: 'Munka',
-    'ai-tool': 'AI tool',
-    hosting: 'Tárhely',
-    mobile: 'Mobil',
-    bank: 'Bank',
-    gaming: 'Játék',
-    other: 'Egyéb',
-  };
-
-  return categories[value] || value || 'Egyéb';
-}
-
 function getNextBillingLabel(items) {
   const today = startOfDay(new Date());
-  const dates = items
+  const dates = (items || [])
     .filter((item) => item.is_active !== false)
     .map((item) => getNextBillingDate(item, today))
     .filter(Boolean)
     .sort((a, b) => a.getTime() - b.getTime());
 
-  return dates[0] ? formatDateOnly(dates[0]) : '-';
-}
-
-function getNextBillingDate(item, today) {
-  const billingDate = parseDateValue(item.next_billing_date || item.start_date);
-
-  if (!billingDate) {
-    return null;
-  }
-
-  if (item.billing_cycle === 'monthly') {
-    return getNextDateByCycle(billingDate, today, 'month');
-  }
-
-  if (item.billing_cycle === 'yearly') {
-    return getNextDateByCycle(billingDate, today, 'year');
-  }
-
-  if (item.billing_cycle === 'weekly') {
-    return getNextWeeklyBillingDate(billingDate, today);
-  }
-
-  const date = startOfDay(billingDate);
-
-  return date >= today ? date : null;
-}
-
-function getNextDateByCycle(sourceDate, today, cycle) {
-  const source = startOfDay(sourceDate);
-  let candidate = source;
-
-  if (candidate <= today) {
-    do {
-      candidate = cycle === 'year'
-        ? createDateWithClampedDay(
-          candidate.getFullYear() + 1,
-          candidate.getMonth(),
-          source.getDate()
-        )
-        : createDateWithClampedDay(
-          candidate.getFullYear(),
-          candidate.getMonth() + 1,
-          source.getDate()
-        );
-    } while (candidate <= today);
-  }
-
-  return candidate;
-}
-
-function getNextWeeklyBillingDate(sourceDate, today) {
-  let candidate = startOfDay(sourceDate);
-
-  while (candidate <= today) {
-    candidate = new Date(
-      candidate.getFullYear(),
-      candidate.getMonth(),
-      candidate.getDate() + 7
-    );
-  }
-
-  return candidate;
-}
-
-function createDateWithClampedDay(year, month, day) {
-  const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
-
-  return new Date(year, month, Math.min(day, lastDayOfMonth));
-}
-
-function parseDateValue(value) {
-  if (!value) {
-    return null;
-  }
-
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : value;
-  }
-
-  if (typeof value === 'object' && typeof value._seconds === 'number') {
-    return new Date(value._seconds * 1000);
-  }
-
-  if (typeof value === 'string') {
-    const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-
-    if (match) {
-      const [, year, month, day] = match;
-      return new Date(Number(year), Number(month) - 1, Number(day));
-    }
-  }
-
-  const date = new Date(value);
-
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function startOfDay(date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function formatDateOnly(date) {
-  if (!date) {
-    return '-';
-  }
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-
-  return `${year}-${month}-${day}`;
+  return dates[0] ? formatDateIso(dates[0]) : '-';
 }
 
 async function getStoredUserId() {

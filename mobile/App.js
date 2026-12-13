@@ -20,6 +20,7 @@ import RegisterScreen from './src/screens/registerscreen/RegisterScreen';
 import HomeScreen from './src/screens/homescreen/HomeScreen';
 import ProfileScreen from './src/screens/profilescreen/ProfileScreen';
 import SubscriptionsScreen from './src/screens/subscriptionscreen/SubscriptionsScreen';
+import SubscriptionsShowScreen from './src/screens/subscriptionscreen/SubscriptionsShowScreen';
 import SubscriptionsFormScreen from './src/screens/subscriptionscreen/SubscriptionsFormScreen';
 import SubscriptionShareScreen from './src/screens/subscriptionscreen/SubscriptionShareScreen';
 import SubscriptionJoinScreen from './src/screens/subscriptionscreen/SubscriptionJoinScreen';
@@ -332,11 +333,15 @@ class App extends Component {
       return;
     }
 
+    const pendingPeriodKey = storage.getString('pendingSharePeriodKey');
+
     storage.delete('pendingShareSubscriptionId');
+    storage.delete('pendingSharePeriodKey');
     setTimeout(() => {
       if (navigationRef.isReady()) {
         navigationRef.navigate('SubscriptionShare', {
           subscriptionId: pendingSubscriptionId,
+          ...(pendingPeriodKey ? { periodKey: pendingPeriodKey } : {}),
         });
       }
     }, 0);
@@ -352,13 +357,13 @@ class App extends Component {
     ];
 
     if (shareTypes.includes(data.type) && data.subscriptionId) {
-      if (!this.state.userToken) {
+      if (!this.state.userToken || !navigationRef.isReady()) {
         storage.set('pendingShareSubscriptionId', String(data.subscriptionId));
-        return;
-      }
-
-      if (!navigationRef.isReady()) {
-        storage.set('pendingShareSubscriptionId', String(data.subscriptionId));
+        if (data.periodKey) {
+          storage.set('pendingSharePeriodKey', String(data.periodKey));
+        } else {
+          storage.delete('pendingSharePeriodKey');
+        }
         return;
       }
 
@@ -510,6 +515,14 @@ class App extends Component {
                     component={SubscriptionsScreen}
                     options={{
                       title: 'Előfizetéseim',
+                      headerShown: false,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="SubscriptionsShow"
+                    component={SubscriptionsShowScreen}
+                    options={{
+                      title: 'Előfizetés részletei',
                       headerShown: false,
                     }}
                   />
