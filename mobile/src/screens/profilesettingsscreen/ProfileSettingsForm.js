@@ -18,7 +18,7 @@ import Svg, { Path } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
 import { launchImageLibrary } from 'react-native-image-picker';
-import BottomNavigation from '../../components/layout/BottomNavigation';
+import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
 import PayoutInfoForm from '../../components/share/PayoutInfoForm';
@@ -103,8 +103,9 @@ export default function ProfileSettingsForm() {
     contentContainerStyle,
     scrollToEndAfterKeyboard,
   } = useKeyboardSafeScroll({
-    defaultBottomPadding: safeBottomInset + 140,
+    defaultBottomPadding: getBottomNavScrollPadding(insets.bottom),
     keyboardBottomPadding: safeBottomInset + 280,
+    includeBottomInset: false,
   });
 
   useEffect(() => {

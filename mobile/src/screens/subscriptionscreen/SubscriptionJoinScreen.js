@@ -10,10 +10,11 @@ import {
   View,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
-import BottomNavigation from '../../components/layout/BottomNavigation';
+import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
 
@@ -26,6 +27,7 @@ const storage = new MMKV();
 export default function SubscriptionJoinScreen() {
   const navigation = useNavigation();
   const route = useRoute();
+  const insets = useSafeAreaInsets();
   const token = route.params?.token;
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -98,7 +100,7 @@ export default function SubscriptionJoinScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerClassName="pb-32"
+        contentContainerStyle={{ paddingBottom: getBottomNavScrollPadding(insets.bottom) }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >

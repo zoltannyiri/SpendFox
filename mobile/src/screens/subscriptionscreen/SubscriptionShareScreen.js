@@ -15,11 +15,12 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import Svg, { Path } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
-import BottomNavigation from '../../components/layout/BottomNavigation';
+import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
 import MonthlySettlementCard from '../../components/share/MonthlySettlementCard';
@@ -42,6 +43,7 @@ const COLORS = {
 export default function SubscriptionShareScreen() {
   const navigation = useNavigation();
   const route = useRoute();
+  const insets = useSafeAreaInsets();
   const initialSubscription = route.params?.subscription;
   const subscriptionId = route.params?.subscriptionId || initialSubscription?.id;
   const profileId = getStoredUser()?.id;
@@ -69,8 +71,9 @@ export default function SubscriptionShareScreen() {
     contentContainerStyle,
     scrollToEndAfterKeyboard,
   } = useKeyboardSafeScroll({
-    defaultBottomPadding: 128,
-    keyboardBottomPadding: 340,
+    defaultBottomPadding: getBottomNavScrollPadding(insets.bottom),
+    keyboardBottomPadding: Math.max(insets.bottom, 20) + 320,
+    includeBottomInset: false,
   });
 
   const participants = useMemo(() => subscription?.participants || [], [subscription]);
@@ -405,7 +408,6 @@ export default function SubscriptionShareScreen() {
       <ScrollView
         ref={scrollRef}
         className="flex-1"
-        contentContainerClassName="pb-32"
         contentContainerStyle={contentContainerStyle}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
@@ -625,7 +627,10 @@ export default function SubscriptionShareScreen() {
           className="flex-1 justify-end bg-black/50"
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <View className="max-h-[88%] rounded-t-[32px] bg-white px-5 pb-7 pt-5" style={cardShadow}>
+          <View
+            className="max-h-[88%] rounded-t-[32px] bg-white px-5 pt-5"
+            style={[cardShadow, { paddingBottom: Math.max(insets.bottom, 16) + 16 }]}
+          >
             <ScrollView
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
@@ -647,7 +652,10 @@ export default function SubscriptionShareScreen() {
         animationType="fade"
         onRequestClose={() => setInviteModalOpen(false)}
       >
-        <View className="flex-1 justify-end bg-black/45 px-5 pb-8">
+        <View
+          className="flex-1 justify-end bg-black/45 px-5"
+          style={{ paddingBottom: Math.max(insets.bottom, 16) + 16 }}
+        >
           <View className="rounded-[32px] bg-white p-5" style={cardShadow}>
             <View className="flex-row items-start justify-between">
               <View className="flex-1 pr-4">

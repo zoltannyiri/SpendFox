@@ -12,12 +12,14 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
-import BottomNavigation from '../../components/layout/BottomNavigation';
+import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
 import {
   computeDashboardSummary,
   formatDateIso,
+  formatDateShort,
   formatMoney,
   getBillingCycleLabel,
   getCategoryLabel,
@@ -64,6 +66,7 @@ const BILLING_CYCLE_OPTIONS = [
 ];
 
 export default function SubscriptionsScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const [subscriptions, setSubscriptions] = useState([]);
   const [categories, setCategories] = useState(FALLBACK_CATEGORIES);
   const [loading, setLoading] = useState(true);
@@ -92,9 +95,15 @@ export default function SubscriptionsScreen({ navigation }) {
   const totalYearly = summary?.yearlyTotal ?? loadedSummary.netYearlyTotal;
   const grossMonthly = summary?.grossMonthlyTotal ?? loadedSummary.grossMonthlyTotal;
   const incomingMonthly = summary?.incomingMonthlyTotal ?? loadedSummary.incomingMonthlyTotal;
+  const cancelledMonthlySavings =
+    summary?.cancelledMonthlySavings ?? loadedSummary.cancelledMonthlySavings;
+  const cancelledYearlySavings =
+    summary?.cancelledYearlySavings ?? loadedSummary.cancelledYearlySavings;
+  const showCancelledSavingsCard =
+    (statusFilter === 'inactive' || statusFilter === 'all') && cancelledYearlySavings > 0;
   const nextBillingLabel = useMemo(() => {
     if (summary?.nextBillingDate) {
-      return summary.nextBillingDate;
+      return formatDateShort(summary.nextBillingDate);
     }
 
     return getNextBillingLabel(subscriptions);
@@ -205,7 +214,7 @@ export default function SubscriptionsScreen({ navigation }) {
     <View className="flex-1 bg-[#f3f5f8]">
       <ScrollView
         className="flex-1"
-        contentContainerClassName="pb-36"
+        contentContainerStyle={{ paddingBottom: getBottomNavScrollPadding(insets.bottom) }}
         onScroll={handleListScroll}
         scrollEventThrottle={400}
         showsVerticalScrollIndicator={false}
@@ -267,6 +276,23 @@ export default function SubscriptionsScreen({ navigation }) {
             onBillingCycleFilterChange={setBillingCycleFilter}
             categoryOptions={categoryOptions}
           />
+
+          {showCancelledSavingsCard ? (
+            <View
+              className="mt-4 rounded-[26px] border border-emerald-200 bg-emerald-50 px-5 py-4"
+              style={cardShadow}
+            >
+              <Text className="text-xs font-extrabold uppercase tracking-wide text-emerald-700">
+                Lemondásokkal megspórolva
+              </Text>
+              <Text className="mt-1 text-lg font-extrabold text-emerald-900">
+                {formatMoney(cancelledMonthlySavings)}/hó · {formatMoney(cancelledYearlySavings)}/év
+              </Text>
+              <Text className="mt-1 text-xs font-semibold text-emerald-700">
+                A szüneteltetett és lemondott előfizetések saját részének összege
+              </Text>
+            </View>
+          ) : null}
 
           <View className="mt-7">
             <View className="mb-3 flex-row items-center justify-between">
@@ -573,7 +599,7 @@ function getNextBillingLabel(items) {
     .filter(Boolean)
     .sort((a, b) => a.getTime() - b.getTime());
 
-  return dates[0] ? formatDateIso(dates[0]) : '-';
+  return dates[0] ? formatDateShort(dates[0]) : '-';
 }
 
 async function getStoredUserId() {

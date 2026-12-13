@@ -324,9 +324,14 @@ export function computeDashboardSummary(items = [], currentUserId = null) {
   return (items || []).reduce(
     (summary, item) => {
       if (item?.is_active === false) {
+        const cancelledMonthly = toMonthlyAmount(getMySharePriceInHuf(item), item?.billing_cycle);
+        const cancelledMonthlySavings = summary.cancelledMonthlySavings + cancelledMonthly;
+
         return {
           ...summary,
           inactiveCount: summary.inactiveCount + 1,
+          cancelledMonthlySavings,
+          cancelledYearlySavings: cancelledMonthlySavings * 12,
         };
       }
 
@@ -347,6 +352,7 @@ export function computeDashboardSummary(items = [], currentUserId = null) {
       const sharedSavingsMonthly = summary.sharedSavingsMonthly + itemSavingsMonthly;
 
       return {
+        ...summary,
         activeCount: summary.activeCount + 1,
         inactiveCount: summary.inactiveCount,
         netMonthlyTotal,
@@ -371,10 +377,75 @@ export function computeDashboardSummary(items = [], currentUserId = null) {
       incomingMonthlyTotal: 0,
       sharedSavingsMonthly: 0,
       sharedSavingsYearly: 0,
+      cancelledMonthlySavings: 0,
+      cancelledYearlySavings: 0,
       hasSharedSubscriptions: false,
       categoryTotals: {},
     }
   );
+}
+
+function getPriceHistoryEntryHuf(entry) {
+  if (!entry) {
+    return 0;
+  }
+
+  if (entry.price_huf !== undefined && entry.price_huf !== null && entry.price_huf !== '') {
+    const huf = Number(entry.price_huf);
+
+    if (!Number.isNaN(huf)) {
+      return huf;
+    }
+  }
+
+  return Number(entry.price) || 0;
+}
+
+export function computePriceHistoryStats(priceHistory = []) {
+  if (!Array.isArray(priceHistory) || priceHistory.length < 2) {
+    return null;
+  }
+
+  const chronological = priceHistory
+    .map((entry, index) => ({
+      ...entry,
+      _index: index,
+      _time: parseDateValue(entry?.changed_at)?.getTime() ?? index,
+      priceHuf: getPriceHistoryEntryHuf(entry),
+    }))
+    .sort((a, b) => (a._time !== b._time ? a._time - b._time : a._index - b._index));
+
+  const firstEntry = chronological[0];
+  const latestEntry = chronological[chronological.length - 1];
+  const diffHuf = latestEntry.priceHuf - firstEntry.priceHuf;
+  const percentChange =
+    firstEntry.priceHuf > 0
+      ? Math.round((diffHuf / firstEntry.priceHuf) * 100)
+      : diffHuf > 0
+        ? 100
+        : 0;
+
+  const entriesWithDelta = chronological.map((entry, index) => {
+    const prev = index > 0 ? chronological[index - 1] : null;
+    const deltaHuf = prev ? entry.priceHuf - prev.priceHuf : null;
+
+    return {
+      price: Number(entry.price) || 0,
+      currency: String(entry.currency || 'HUF').toUpperCase(),
+      price_huf: entry.priceHuf,
+      changed_at: entry.changed_at,
+      deltaHuf,
+      isInitial: index === 0,
+    };
+  });
+
+  return {
+    firstEntry: entriesWithDelta[0],
+    latestEntry: entriesWithDelta[entriesWithDelta.length - 1],
+    diffHuf,
+    percentChange,
+    entriesNewestFirst: [...entriesWithDelta].reverse(),
+  };
 }
 
 export function getCategoryLabel(code) {

@@ -10,11 +10,12 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
-import BottomNavigation from '../../components/layout/BottomNavigation';
+import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
 import SpendingHeroCard from '../../components/home/SpendingHeroCard';
 import { APP_VERSION } from '../../config/appVersion';
@@ -37,6 +38,7 @@ const storage = new MMKV();
 
 export default function HomeScreen() {
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState(() => getStoredUser());
   const [subscriptions, setSubscriptions] = useState([]);
   const [appUpdate, setAppUpdate] = useState(null);
@@ -115,7 +117,7 @@ export default function HomeScreen() {
     <View className="flex-1 bg-[#f3f5f8]">
       <ScrollView
         className="flex-1"
-        contentContainerClassName="pb-36"
+        contentContainerStyle={{ paddingBottom: getBottomNavScrollPadding(insets.bottom) }}
         showsVerticalScrollIndicator={false}
       >
         <CurvedHeader

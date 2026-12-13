@@ -13,6 +13,10 @@ jest.mock('@react-native-clipboard/clipboard', () => ({
   getString: jest.fn(),
 }));
 
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 48, left: 0 }),
+}));
+
 jest.mock('react-native-qrcode-svg', () => {
   const ReactLib = require('react');
   const { Text: RNText } = require('react-native');

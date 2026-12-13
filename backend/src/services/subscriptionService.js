@@ -211,9 +211,17 @@ const buildSubscriptionsSummary = (subscriptions, viewerId = null, today = undef
   const summary = (subscriptions || []).reduce(
     (acc, subscription) => {
       if (subscription.is_active === false) {
+        const cancelledMonthly = toMonthlyAmount(
+          getPriceInHuf(subscription),
+          subscription.billing_cycle
+        );
+        const cancelledMonthlySavings = acc.cancelledMonthlySavings + cancelledMonthly;
+
         return {
           ...acc,
           inactiveCount: acc.inactiveCount + 1,
+          cancelledMonthlySavings,
+          cancelledYearlySavings: cancelledMonthlySavings * 12,
         };
       }
 
@@ -237,6 +245,7 @@ const buildSubscriptionsSummary = (subscriptions, viewerId = null, today = undef
       const sharedSavingsMonthly = acc._sharedSavingsMonthly + savingsMonthly;
 
       return {
+        ...acc,
         monthlyTotal,
         yearlyTotal: monthlyTotal * 12,
         grossMonthlyTotal,
@@ -254,6 +263,8 @@ const buildSubscriptionsSummary = (subscriptions, viewerId = null, today = undef
       grossMonthlyTotal: 0,
       incomingMonthlyTotal: 0,
       sharedSavingsYearly: 0,
+      cancelledMonthlySavings: 0,
+      cancelledYearlySavings: 0,
       activeCount: 0,
       inactiveCount: 0,
       _sharedSavingsMonthly: 0,
@@ -267,6 +278,8 @@ const buildSubscriptionsSummary = (subscriptions, viewerId = null, today = undef
     grossMonthlyTotal: summary.grossMonthlyTotal,
     incomingMonthlyTotal: summary.incomingMonthlyTotal,
     sharedSavingsYearly: summary.sharedSavingsYearly,
+    cancelledMonthlySavings: summary.cancelledMonthlySavings,
+    cancelledYearlySavings: summary.cancelledYearlySavings,
     activeCount: summary.activeCount,
     inactiveCount: summary.inactiveCount,
     nextBillingDate: summary._earliestDate ? formatDateOnly(summary._earliestDate) : null,

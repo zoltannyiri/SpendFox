@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StatusBar,
@@ -15,8 +16,10 @@ import Svg, { Path, Rect } from 'react-native-svg';
 import axios from 'axios';
 import { MMKV } from 'react-native-mmkv';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
-import BottomNavigation from '../../components/layout/BottomNavigation';
+import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import PriceHistoryCard from '../../components/subscription/PriceHistoryCard';
+import { findDefaultCancelUrl } from '../../data/subscriptionTemplates';
 import {
   formatDateIso,
   formatDateShort,
@@ -117,6 +120,27 @@ export default function SubscriptionsShowScreen() {
   const logoUrl = resolveSubscriptionLogoUrl(subscription);
   const rate = Number(subscription?.exchange_rate_to_huf);
   const hasExchangeRate = currency !== 'HUF' && !Number.isNaN(rate) && rate > 0;
+  const effectiveCancelUrl = useMemo(
+    () => subscription?.cancel_url || findDefaultCancelUrl(subscription?.name),
+    [subscription?.cancel_url, subscription?.name]
+  );
+  const cancelledAtFormatted = useMemo(
+    () => (subscription?.cancelled_at ? formatDateIso(subscription.cancelled_at) : ''),
+    [subscription?.cancelled_at]
+  );
+
+  const handleOpenCancelUrl = async () => {
+    if (!effectiveCancelUrl) {
+      return;
+    }
+
+    try {
+      await Linking.openURL(effectiveCancelUrl);
+    } catch (err) {
+      console.log('Failed to open cancel URL:', err?.message);
+      Alert.alert('Hiba', 'Nem sikerült megnyitni a szolgáltató oldalát.');
+    }
+  };
 
   const openShareScreen = () => {
     if (!subscription?.id) {
@@ -205,7 +229,7 @@ export default function SubscriptionsShowScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 130 }}
+        contentContainerStyle={{ paddingBottom: getBottomNavScrollPadding(insets.bottom) }}
         showsVerticalScrollIndicator={false}
       >
         <CurvedHeader
@@ -281,9 +305,17 @@ export default function SubscriptionsShowScreen() {
                         isActive ? 'text-emerald-700' : 'text-neutral-600'
                       }`}
                     >
-                      {isActive ? 'Aktív' : 'Szüneteltetve'}
+                      {isActive ? 'Aktív' : 'Szüneteltetve / Lemondva'}
                     </Text>
                   </View>
+
+                  {!isActive && cancelledAtFormatted ? (
+                    <View className="mr-2 rounded-full bg-neutral-100 px-3 py-1.5">
+                      <Text className="text-xs font-bold text-neutral-600">
+                        Lemondva: {cancelledAtFormatted}
+                      </Text>
+                    </View>
+                  ) : null}
 
                   {isShared ? (
                     <View className="mr-2 rounded-full bg-[#e6f6ff] px-3 py-1.5">
@@ -366,6 +398,37 @@ export default function SubscriptionsShowScreen() {
                 </View>
               </View>
 
+              {/* Közvetlen lemondási / kezelési link */}
+              {effectiveCancelUrl ? (
+                trialEndDate ? (
+                  <Pressable
+                    className="mt-4 rounded-[24px] border-2 border-orange-400 bg-orange-50 px-5 py-4"
+                    style={cardShadow}
+                    onPress={handleOpenCancelUrl}
+                  >
+                    <Text className="text-center text-sm font-extrabold text-orange-700">
+                      Lemondás a szolgáltatónál ↗
+                    </Text>
+                    <Text className="mt-1 text-center text-xs font-semibold text-orange-600">
+                      A próbaidő lejárata előtt itt tudod gyorsan lemondani
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    className="mt-4 rounded-[24px] border border-[#e3e9f2] bg-white px-5 py-4"
+                    style={cardShadow}
+                    onPress={handleOpenCancelUrl}
+                  >
+                    <Text className="text-center text-sm font-extrabold text-[#19386e]">
+                      Előfizetés kezelése / lemondása ↗
+                    </Text>
+                  </Pressable>
+                )
+              ) : null}
+
+              {/* Ártörténet kártya (legalább 2 bejegyzésnél jelenik meg) */}
+              <PriceHistoryCard priceHistory={subscription.price_history} />
+
               {/* 3. Megosztás blokk */}
               {isShared ? (
                 <View className="mt-5 rounded-[30px] bg-[#0ca9f2] p-5" style={blueShadow}>
@@ -444,7 +507,7 @@ export default function SubscriptionsShowScreen() {
                           isActive ? 'text-black' : 'text-emerald-700'
                         }`}
                       >
-                        {isActive ? 'Szüneteltetés' : 'Újraaktiválás'}
+                        {isActive ? 'Szüneteltetés / Lemondás' : 'Újraaktiválás'}
                       </Text>
                     )}
                   </Pressable>

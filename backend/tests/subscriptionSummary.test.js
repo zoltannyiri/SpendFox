@@ -64,7 +64,36 @@ describe('buildSubscriptionsSummary (backend)', () => {
     assert.equal(summary.incomingMonthlyTotal, 3000); // 4000 - 1000
     assert.equal(summary.grossMonthlyTotal - summary.incomingMonthlyTotal, summary.monthlyTotal);
     assert.equal(summary.sharedSavingsYearly, 54000); // (3000 + 1500) * 12
+    assert.equal(summary.cancelledMonthlySavings, 9999);
+    assert.equal(summary.cancelledYearlySavings, 9999 * 12);
     assert.equal(summary.nextBillingDate, '2026-12-12');
+  });
+
+  it('computes cancelledMonthlySavings and cancelledYearlySavings across monthly, yearly and shared inactive items', () => {
+    const subscriptions = [
+      {
+        id: 10,
+        user_id: 1,
+        price_huf: 3000,
+        billing_cycle: 'monthly',
+        is_active: false,
+      },
+      {
+        id: 11,
+        user_id: 1,
+        price_huf: 24000,
+        my_share_price_huf: 12000,
+        billing_cycle: 'yearly',
+        is_shared: true,
+        is_active: false,
+      },
+    ];
+
+    const summary = buildSubscriptionsSummary(subscriptions, 1, new Date(2026, 11, 10));
+
+    assert.equal(summary.inactiveCount, 2);
+    assert.equal(summary.cancelledMonthlySavings, 4000); // 3000 + (12000 / 12)
+    assert.equal(summary.cancelledYearlySavings, 48000);
   });
 
   it('returns zeroed summary and null nextBillingDate when no active subscriptions exist', () => {
@@ -76,6 +105,8 @@ describe('buildSubscriptionsSummary (backend)', () => {
       grossMonthlyTotal: 0,
       incomingMonthlyTotal: 0,
       sharedSavingsYearly: 0,
+      cancelledMonthlySavings: 0,
+      cancelledYearlySavings: 0,
       activeCount: 0,
       inactiveCount: 0,
       nextBillingDate: null,

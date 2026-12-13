@@ -1,7 +1,12 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+
+export function getBottomNavScrollPadding(insetsBottom = 0) {
+  return Math.max(Number(insetsBottom) || 0, 16) + 116;
+}
 
 const TABS = [
   { route: 'HomeScreen', label: 'Kezdőlap', icon: HomeIcon },
@@ -22,9 +27,23 @@ const ROUTE_GROUPS = {
 export default function BottomNavigation() {
   const navigation = useNavigation();
   const route = useRoute();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(Number(insets?.bottom) || 0, 0);
+  const bottomOffset = bottomInset > 0 ? bottomInset + 12 : 20;
 
   return (
-    <View className="absolute inset-x-0 bottom-0 px-4 pb-5">
+    <View
+      pointerEvents="box-none"
+      className="absolute inset-x-0 bottom-0 px-4"
+      style={{ paddingBottom: bottomOffset }}
+    >
+      {bottomInset > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[styles.systemBarBackdrop, { height: bottomInset + 6 }]}
+        />
+      ) : null}
+
       <View
         className="flex-row items-center justify-between rounded-[28px] bg-white px-3 py-2"
         style={styles.container}
@@ -78,6 +97,13 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.12,
     shadowRadius: 22,
+  },
+  systemBarBackdrop: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(243, 245, 248, 0.94)',
   },
 });
 

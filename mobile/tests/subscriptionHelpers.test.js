@@ -1,5 +1,6 @@
 import {
   computeDashboardSummary,
+  computePriceHistoryStats,
   formatDateIso,
   getDaysUntil,
   getMySharePriceInHuf,
@@ -231,6 +232,41 @@ describe('subscriptionHelpers', () => {
         summary.netMonthlyTotal
       );
       expect(summary.categoryTotals).toEqual({ streaming: 3500 });
+      expect(summary.cancelledMonthlySavings).toBe(15000);
+      expect(summary.cancelledYearlySavings).toBe(180000);
+    });
+  });
+
+  describe('computePriceHistoryStats', () => {
+    test('returns null when history has fewer than 2 entries', () => {
+      expect(computePriceHistoryStats([])).toBeNull();
+      expect(
+        computePriceHistoryStats([{ price: 3990, currency: 'HUF', price_huf: 3990, changed_at: '2026-01-01' }])
+      ).toBeNull();
+    });
+
+    test('calculates positive percentage increase and step-by-step deltas newest-first', () => {
+      const stats = computePriceHistoryStats([
+        { price: 3200, currency: 'HUF', price_huf: 3200, changed_at: '2026-01-01T00:00:00.000Z' },
+        { price: 4000, currency: 'HUF', price_huf: 4000, changed_at: '2026-06-01T00:00:00.000Z' },
+      ]);
+
+      expect(stats.percentChange).toBe(25);
+      expect(stats.diffHuf).toBe(800);
+      expect(stats.entriesNewestFirst).toHaveLength(2);
+      expect(stats.entriesNewestFirst[0].price).toBe(4000);
+      expect(stats.entriesNewestFirst[0].deltaHuf).toBe(800);
+      expect(stats.entriesNewestFirst[1].isInitial).toBe(true);
+    });
+
+    test('calculates negative percentage decrease accurately', () => {
+      const stats = computePriceHistoryStats([
+        { price: 4000, currency: 'HUF', price_huf: 4000, changed_at: '2026-01-01T00:00:00.000Z' },
+        { price: 3400, currency: 'HUF', price_huf: 3400, changed_at: '2026-06-01T00:00:00.000Z' },
+      ]);
+
+      expect(stats.percentChange).toBe(-15);
+      expect(stats.diffHuf).toBe(-600);
     });
   });
 

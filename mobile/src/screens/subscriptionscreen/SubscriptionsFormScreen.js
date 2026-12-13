@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -14,15 +14,21 @@ import {
 import Svg, { Path } from 'react-native-svg';
 import axios from 'axios';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { MMKV } from 'react-native-mmkv';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Dropdown } from 'react-native-element-dropdown';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import BottomNavigation from '../../components/layout/BottomNavigation';
+import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import ServiceTemplatePicker from '../../components/subscription/ServiceTemplatePicker';
+import { findDefaultCancelUrl } from '../../data/subscriptionTemplates';
 import useKeyboardSafeScroll from '../../hooks/useKeyboardSafeScroll';
-
-const storage = new MMKV();
+import {
+  formatDateIso,
+  getNextBillingDate,
+  parseDateValue,
+  startOfDay,
+} from '../../utils/subscriptionHelpers';
 
 const BILLING_CYCLES = [
   { label: 'Havi', value: 'monthly' },
@@ -33,11 +39,13 @@ const BILLING_CYCLES = [
 export default function SubscriptionsFormScreen() {
   const navigation = useNavigation();
   const route = useRoute();
+  const insets = useSafeAreaInsets();
   const editingSubscription = route.params?.subscription || null;
   const isEditMode = Boolean(editingSubscription?.id);
 
   const [currencies, setCurrencies] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState(null);
   const [name, setName] = useState(editingSubscription?.name || '');
   const [price, setPrice] = useState(
     editingSubscription?.price === undefined ? '' : String(editingSubscription.price)
@@ -48,7 +56,7 @@ export default function SubscriptionsFormScreen() {
   );
   const [category, setCategory] = useState(editingSubscription?.category || 'other');
   const [startDate, setStartDate] = useState(
-    formatDateInput(editingSubscription?.start_date || editingSubscription?.next_billing_date || '')
+    formatDateIso(editingSubscription?.start_date || editingSubscription?.next_billing_date || '')
   );
   const [showStartDatePicker, setShowStartDatePicker] = useState(false);
   const [nextBillingDate, setNextBillingDate] = useState(() =>
@@ -57,20 +65,25 @@ export default function SubscriptionsFormScreen() {
   const [showNextBillingDatePicker, setShowNextBillingDatePicker] = useState(false);
   const [trialEnabled, setTrialEnabled] = useState(editingSubscription?.trial_enabled ?? false);
   const [trialEndDate, setTrialEndDate] = useState(
-    formatDateInput(editingSubscription?.trial_end_date || '')
+    formatDateIso(editingSubscription?.trial_end_date || '')
   );
   const [showTrialDatePicker, setShowTrialDatePicker] = useState(false);
+  const [cancelUrl, setCancelUrl] = useState(editingSubscription?.cancel_url || '');
   const [isActive, setIsActive] = useState(editingSubscription?.is_active ?? true);
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState('');
+
   const {
     scrollRef,
     contentContainerStyle,
     scrollToEndAfterKeyboard,
   } = useKeyboardSafeScroll({
-    defaultBottomPadding: 288,
-    keyboardBottomPadding: 380,
+    defaultBottomPadding: getBottomNavScrollPadding(insets.bottom),
+    keyboardBottomPadding: Math.max(insets.bottom, 20) + 320,
+    includeBottomInset: false,
   });
+
+  const suggestedCancelUrl = useMemo(() => findDefaultCancelUrl(name), [name]);
 
   useEffect(() => {
     const loadDictionaries = async () => {
@@ -93,6 +106,22 @@ export default function SubscriptionsFormScreen() {
 
     loadDictionaries();
   }, []);
+
+  const handleSelectTemplate = (template) => {
+    if (!template) {
+      return;
+    }
+
+    setSelectedTemplateId(template.id);
+    setName(template.name || '');
+    setPrice(template.price !== undefined ? String(template.price) : '');
+    setCurrency(template.currency || 'HUF');
+    setCategory(template.category || 'other');
+    setBillingCycle(template.billing_cycle || 'monthly');
+    setCancelUrl(template.cancel_url || '');
+    setStartDate((current) => (current.trim() ? current : formatDateIso(new Date())));
+    setErrorText('');
+  };
 
   const handleDeleteSubscription = () => {
     Alert.alert(
@@ -123,26 +152,47 @@ export default function SubscriptionsFormScreen() {
   };
 
   const handleSave = async () => {
+    const trimmedName = name.trim();
+    const normalizedPriceText = price.trim().replace(',', '.');
+    const parsedPrice = Number(normalizedPriceText);
+    const trimmedCancelUrl = cancelUrl.trim();
+    const normalizedStartDate = startDate.trim();
+
+    if (!trimmedName) {
+      setErrorText('Add meg az előfizetés nevét.');
+      return;
+    }
+
+    if (!normalizedPriceText || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setErrorText('Adj meg érvényes árat.');
+      return;
+    }
+
+    if (
+      trimmedCancelUrl &&
+      !/^https?:\/\//i.test(trimmedCancelUrl)
+    ) {
+      setErrorText('A lemondási link https:// kezdetű legyen.');
+      return;
+    }
+
+    if (!normalizedStartDate) {
+      setErrorText('Add meg a kezdő napot.');
+      return;
+    }
+
+    if (trialEnabled && !trialEndDate.trim()) {
+      setErrorText('Add meg a próbaidő végét.');
+      return;
+    }
+
     try {
       setSaving(true);
       setErrorText('');
 
-      const normalizedStartDate = startDate.trim();
-
-      if (!normalizedStartDate) {
-        setErrorText('Add meg a kezdő napot.');
-        return;
-      }
-
-      if (trialEnabled && !trialEndDate.trim()) {
-        setErrorText('Add meg a próbaidő végét.');
-        return;
-      }
-
-      const user = JSON.parse(storage.getString('appUser') || '{}');
       const payload = {
-        name: name.trim(),
-        price: Number(price),
+        name: trimmedName,
+        price: parsedPrice,
         currency,
         category,
         billing_cycle: billingCycle,
@@ -152,9 +202,9 @@ export default function SubscriptionsFormScreen() {
           : undefined,
         trial_enabled: trialEnabled,
         trial_end_date: trialEnabled ? trialEndDate.trim() || null : null,
+        cancel_url: trimmedCancelUrl || null,
         is_shared: editingSubscription?.is_shared || false,
         is_active: isActive,
-        user_id: user.id,
       };
 
       if (isEditMode) {
@@ -166,7 +216,7 @@ export default function SubscriptionsFormScreen() {
       navigation.goBack();
     } catch (err) {
       console.log('Failed to save subscription:', err?.response?.data || err?.message);
-      setErrorText('Nem sikerült menteni az előfizetést.');
+      setErrorText(err?.response?.data?.error || 'Nem sikerült menteni az előfizetést.');
     } finally {
       setSaving(false);
     }
@@ -183,7 +233,6 @@ export default function SubscriptionsFormScreen() {
       <ScrollView
         ref={scrollRef}
         className="flex-1"
-        contentContainerClassName="pb-72"
         contentContainerStyle={contentContainerStyle}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -201,23 +250,20 @@ export default function SubscriptionsFormScreen() {
         />
 
         <AnimatedScreen className="-mt-10 px-5">
-          <View className="rounded-[30px] bg-[#0ca9f2] px-5 py-5" style={blueShadow}>
-            <Text className="text-sm font-bold text-white/80">SpendFox</Text>
-            <Text className="mt-1 text-3xl font-extrabold text-white">
-              Kövess minden havi költséget
-            </Text>
-            <Text className="mt-3 text-sm font-semibold leading-5 text-white/80">
-              Add hozzá a szolgáltatást, árat, ciklust és kezdő napot.
-            </Text>
-          </View>
+          {!isEditMode ? (
+            <ServiceTemplatePicker
+              onSelectTemplate={handleSelectTemplate}
+              selectedTemplateId={selectedTemplateId}
+            />
+          ) : null}
 
           {!!errorText && (
-            <View className="mt-5 rounded-2xl bg-red-50 px-4 py-3">
+            <View className="mb-4 rounded-2xl bg-red-50 px-4 py-3">
               <Text className="text-sm font-bold text-red-600">{errorText}</Text>
             </View>
           )}
 
-          <View className="mt-7 rounded-[28px] bg-white p-4" style={cardShadow}>
+          <View className="rounded-[28px] bg-white p-4" style={cardShadow}>
             <FieldLabel label="Név" />
             <TextInput
               className="h-14 rounded-2xl bg-[#f7f8fa] px-4 text-base font-semibold text-black"
@@ -235,7 +281,7 @@ export default function SubscriptionsFormScreen() {
                   className="h-14 rounded-2xl bg-[#f7f8fa] px-4 text-base font-semibold text-black"
                   placeholder="3990"
                   placeholderTextColor="#9b9ba1"
-                  keyboardType="numeric"
+                  keyboardType="decimal-pad"
                   value={price}
                   onChangeText={setPrice}
                   returnKeyType="done"
@@ -323,14 +369,14 @@ export default function SubscriptionsFormScreen() {
                   <DateTimePicker
                     display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                     mode="date"
-                    value={parseDateInput(startDate) || new Date()}
+                    value={parseDateValue(startDate) || new Date()}
                     onChange={(event, selectedDate) => {
                       if (Platform.OS === 'android') {
                         setShowStartDatePicker(false);
                       }
 
                       if (selectedDate) {
-                        setStartDate(formatDateInput(selectedDate));
+                        setStartDate(formatDateIso(selectedDate));
                       }
                     }}
                   />
@@ -376,14 +422,14 @@ export default function SubscriptionsFormScreen() {
                     <DateTimePicker
                       display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                       mode="date"
-                      value={parseDateInput(nextBillingDate) || parseDateInput(startDate) || new Date()}
+                      value={parseDateValue(nextBillingDate) || parseDateValue(startDate) || new Date()}
                       onChange={(event, selectedDate) => {
                         if (Platform.OS === 'android') {
                           setShowNextBillingDatePicker(false);
                         }
 
                         if (selectedDate) {
-                          setNextBillingDate(formatDateInput(selectedDate));
+                          setNextBillingDate(formatDateIso(selectedDate));
                         }
                       }}
                     />
@@ -409,11 +455,19 @@ export default function SubscriptionsFormScreen() {
                   </Text>
                 </View>
                 <Pressable
-                  className={trialEnabled ? "h-10 w-20 items-center justify-center rounded-full bg-[#0ca9f2]" : "h-10 w-20 items-center justify-center rounded-full bg-white"}
+                  className={
+                    trialEnabled
+                      ? 'h-10 w-20 items-center justify-center rounded-full bg-[#0ca9f2]'
+                      : 'h-10 w-20 items-center justify-center rounded-full bg-white'
+                  }
                   onPress={() => setTrialEnabled((current) => !current)}
                 >
                   <Text
-                    className={trialEnabled ? "text-sm font-extrabold text-white" : "text-sm font-extrabold text-neutral-500"}
+                    className={
+                      trialEnabled
+                        ? 'text-sm font-extrabold text-white'
+                        : 'text-sm font-extrabold text-neutral-500'
+                    }
                   >
                     {trialEnabled ? 'Igen' : 'Nem'}
                   </Text>
@@ -440,14 +494,14 @@ export default function SubscriptionsFormScreen() {
                       <DateTimePicker
                         display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                         mode="date"
-                        value={parseDateInput(trialEndDate) || new Date()}
+                        value={parseDateValue(trialEndDate) || new Date()}
                         onChange={(event, selectedDate) => {
                           if (Platform.OS === 'android') {
                             setShowTrialDatePicker(false);
                           }
 
                           if (selectedDate) {
-                            setTrialEndDate(formatDateInput(selectedDate));
+                            setTrialEndDate(formatDateIso(selectedDate));
                           }
                         }}
                       />
@@ -464,6 +518,32 @@ export default function SubscriptionsFormScreen() {
                 </View>
               ) : null}
             </View>
+
+            <View className="mt-5">
+              <FieldLabel label="Lemondási / kezelési link (opcionális)" />
+              <TextInput
+                className="h-14 rounded-2xl bg-[#f7f8fa] px-4 text-sm font-semibold text-black"
+                placeholder="https://..."
+                placeholderTextColor="#9b9ba1"
+                keyboardType="url"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={cancelUrl}
+                onChangeText={setCancelUrl}
+                onFocus={scrollToEndAfterKeyboard}
+              />
+              {!cancelUrl.trim() && suggestedCancelUrl ? (
+                <Pressable
+                  className="mt-2 self-start rounded-full bg-[#e8f5fe] px-3 py-1.5"
+                  onPress={() => setCancelUrl(suggestedCancelUrl)}
+                >
+                  <Text className="text-xs font-extrabold text-[#0b8fd8]">
+                    Alapértelmezett link kitöltése
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
             <View className="mt-5">
               <FieldLabel label="Aktív előfizetés?" />
               <View className="flex-row rounded-2xl bg-[#f7f8fa] p-1">
@@ -513,18 +593,8 @@ const cardShadow = {
   elevation: 4,
 };
 
-const blueShadow = {
-  shadowColor: '#0ca9f2',
-  shadowOffset: { width: 0, height: 12 },
-  shadowOpacity: 0.2,
-  shadowRadius: 20,
-  elevation: 5,
-};
-
 function FieldLabel({ label }) {
-  return (
-    <Text className="mb-2 text-sm font-extrabold text-neutral-700">{label}</Text>
-  );
+  return <Text className="mb-2 text-sm font-extrabold text-neutral-700">{label}</Text>;
 }
 
 function SegmentButton({ label, active, onPress }) {
@@ -542,123 +612,6 @@ function SegmentButton({ label, active, onPress }) {
   );
 }
 
-function formatDateInput(value) {
-  if (!value) {
-    return '';
-  }
-
-  const date = parseDateInput(value);
-
-  if (!date) {
-    return String(value);
-  }
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-
-  return `${year}-${month}-${day}`;
-}
-
-function parseDateInput(value) {
-  if (!value) {
-    return null;
-  }
-
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : value;
-  }
-
-  if (typeof value === 'object' && typeof value._seconds === 'number') {
-    return new Date(value._seconds * 1000);
-  }
-
-  if (typeof value === 'string') {
-    const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-
-    if (match) {
-      const [, year, month, day] = match;
-
-      return new Date(Number(year), Number(month) - 1, Number(day));
-    }
-  }
-
-  const date = new Date(value);
-
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function startOfDay(date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function createDateWithClampedDay(year, month, day) {
-  const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
-
-  return new Date(year, month, Math.min(day, lastDayOfMonth));
-}
-
-function getNextDateByCycle(sourceDate, today, cycle) {
-  const source = startOfDay(sourceDate);
-  let candidate = source;
-
-  if (candidate <= today) {
-    do {
-      candidate = cycle === 'year'
-        ? createDateWithClampedDay(
-          candidate.getFullYear() + 1,
-          candidate.getMonth(),
-          source.getDate()
-        )
-        : createDateWithClampedDay(
-          candidate.getFullYear(),
-          candidate.getMonth() + 1,
-          source.getDate()
-        );
-    } while (candidate <= today);
-  }
-
-  return candidate;
-}
-
-function getNextWeeklyBillingDate(sourceDate, today) {
-  let candidate = startOfDay(sourceDate);
-
-  while (candidate <= today) {
-    candidate = new Date(
-      candidate.getFullYear(),
-      candidate.getMonth(),
-      candidate.getDate() + 7
-    );
-  }
-
-  return candidate;
-}
-
-function getNextBillingDate(item, today) {
-  const billingDate = parseDateInput(item.next_billing_date || item.start_date);
-
-  if (!billingDate) {
-    return null;
-  }
-
-  if (item.billing_cycle === 'monthly') {
-    return getNextDateByCycle(billingDate, today, 'month');
-  }
-
-  if (item.billing_cycle === 'yearly') {
-    return getNextDateByCycle(billingDate, today, 'year');
-  }
-
-  if (item.billing_cycle === 'weekly') {
-    return getNextWeeklyBillingDate(billingDate, today);
-  }
-
-  const date = startOfDay(billingDate);
-
-  return date >= today ? date : null;
-}
-
 function resolveInitialNextBillingDate(subscription) {
   if (!subscription) {
     return '';
@@ -668,10 +621,10 @@ function resolveInitialNextBillingDate(subscription) {
   const nextDate = getNextBillingDate(subscription, today);
 
   if (nextDate) {
-    return formatDateInput(nextDate);
+    return formatDateIso(nextDate);
   }
 
-  return formatDateInput(subscription.next_billing_date || '');
+  return formatDateIso(subscription.next_billing_date || '');
 }
 
 function BackIcon() {

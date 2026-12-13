@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import QRCode from 'react-native-qrcode-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 import {
   buildMnbHctQrPayload,
@@ -36,6 +37,7 @@ export default function PaymentSheetModal({
   submitting = false,
   onMarkPaid,
 }) {
+  const insets = useSafeAreaInsets();
   const [copiedKey, setCopiedKey] = useState('');
   const [toastMessage, setToastMessage] = useState('');
   const [selectedMethod, setSelectedMethod] = useState('bank_transfer');
@@ -190,7 +192,10 @@ export default function PaymentSheetModal({
       onRequestClose={onClose}
     >
       <View className="flex-1 justify-end bg-black/50">
-        <View className="max-h-[90%] rounded-t-[32px] bg-white px-5 pb-7 pt-5" style={sheetShadow}>
+        <View
+          className="max-h-[90%] rounded-t-[32px] bg-white px-5 pt-5"
+          style={[sheetShadow, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}
+        >
           <View className="mb-4 flex-row items-start justify-between">
             <View className="flex-1 pr-3">
               <Text className="text-xs font-extrabold uppercase tracking-[1.5px] text-[#0ca9f2]">

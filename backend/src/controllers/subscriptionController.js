@@ -132,6 +132,154 @@ const calculateNextBillingDate = (startDateValue, billingCycle, today = startOfD
   return candidate ? formatDateOnly(candidate) : undefined;
 };
 
+const MAX_PRICE_HISTORY_ENTRIES = 24;
+const MAX_CANCEL_URL_LENGTH = 300;
+
+const toIsoDateString = (value, fallbackIso = new Date().toISOString()) => {
+  if (!value) {
+    return fallbackIso;
+  }
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? fallbackIso : value.toISOString();
+  }
+
+  if (typeof value === 'object' && typeof value.toDate === 'function') {
+    const date = value.toDate();
+    return Number.isNaN(date.getTime()) ? fallbackIso : date.toISOString();
+  }
+
+  if (typeof value === 'object' && typeof value._seconds === 'number') {
+    return new Date(value._seconds * 1000).toISOString();
+  }
+
+  if (typeof value === 'string') {
+    const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+    if (dateOnlyMatch) {
+      const [, year, month, day] = dateOnlyMatch;
+      return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).toISOString();
+    }
+  }
+
+  const parsed = new Date(value);
+
+  return Number.isNaN(parsed.getTime()) ? fallbackIso : parsed.toISOString();
+};
+
+const validateAndNormalizeCancelUrl = (rawValue) => {
+  if (rawValue === null || rawValue === undefined || rawValue === '') {
+    return { value: null, error: null };
+  }
+
+  if (typeof rawValue !== 'string') {
+    return {
+      value: null,
+      error: 'A lemondási linknek érvényes http:// vagy https:// URL-nek kell lennie.',
+    };
+  }
+
+  const trimmed = rawValue.trim();
+
+  if (!trimmed) {
+    return { value: null, error: null };
+  }
+
+  if (trimmed.length > MAX_CANCEL_URL_LENGTH) {
+    return {
+      value: null,
+      error: `A lemondási link legfeljebb ${MAX_CANCEL_URL_LENGTH} karakter hosszú lehet.`,
+    };
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return {
+        value: null,
+        error: 'A lemondási linknek érvényes http:// vagy https:// URL-nek kell lennie.',
+      };
+    }
+
+    return { value: trimmed, error: null };
+  } catch (err) {
+    return {
+      value: null,
+      error: 'A lemondási linknek érvényes http:// vagy https:// URL-nek kell lennie.',
+    };
+  }
+};
+
+const buildInitialPriceHistory = (
+  { price, currency = 'HUF', price_huf },
+  changedAt = new Date().toISOString()
+) => {
+  const normalizedCurrency = String(currency || 'HUF').toUpperCase();
+  const numericPrice = Number(price) || 0;
+  const numericPriceHuf =
+    price_huf !== undefined && price_huf !== null && !Number.isNaN(Number(price_huf))
+      ? Number(price_huf)
+      : normalizedCurrency === 'HUF'
+        ? numericPrice
+        : 0;
+
+  return [
+    {
+      price: numericPrice,
+      currency: normalizedCurrency,
+      price_huf: numericPriceHuf,
+      changed_at: toIsoDateString(changedAt),
+    },
+  ];
+};
+
+const buildUpdatedPriceHistory = (
+  currentSubscription,
+  nextPriceFields,
+  nowIso = new Date().toISOString()
+) => {
+  const currentPrice = Number(currentSubscription?.price) || 0;
+  const currentCurrency = String(currentSubscription?.currency || 'HUF').toUpperCase();
+  const nextPrice = Number(nextPriceFields?.price) || 0;
+  const nextCurrency = String(nextPriceFields?.currency || currentCurrency).toUpperCase();
+
+  if (nextPrice === currentPrice && nextCurrency === currentCurrency) {
+    return undefined;
+  }
+
+  const existingHistory =
+    Array.isArray(currentSubscription?.price_history) &&
+    currentSubscription.price_history.length > 0
+      ? [...currentSubscription.price_history]
+      : buildInitialPriceHistory(
+          {
+            price: currentPrice,
+            currency: currentCurrency,
+            price_huf: currentSubscription?.price_huf,
+          },
+          toIsoDateString(currentSubscription?.start_date || currentSubscription?.created_at, nowIso)
+        );
+
+  const nextPriceHuf =
+    nextPriceFields?.price_huf !== undefined &&
+    nextPriceFields?.price_huf !== null &&
+    !Number.isNaN(Number(nextPriceFields.price_huf))
+      ? Number(nextPriceFields.price_huf)
+      : nextCurrency === 'HUF'
+        ? nextPrice
+        : 0;
+
+  existingHistory.push({
+    price: nextPrice,
+    currency: nextCurrency,
+    price_huf: nextPriceHuf,
+    changed_at: toIsoDateString(nowIso),
+  });
+
+  return existingHistory.slice(-MAX_PRICE_HISTORY_ENTRIES);
+};
+
 const normalizeSubscriptionVisibility = (value) => {
   const allowedVisibilities = new Set(['private', 'friends', 'public']);
 
@@ -289,10 +437,17 @@ const createSubscription = async (req, res) => {
       trial_end_date,
       visibility,
       share_to_feed,
+      cancel_url,
     } = req.body;
 
     if (!start_date) {
       return res.status(400).json({ error: 'start_date is required' });
+    }
+
+    const cancelUrlResult = validateAndNormalizeCancelUrl(cancel_url);
+
+    if (cancelUrlResult.error) {
+      return res.status(400).json({ error: cancelUrlResult.error });
     }
 
     const calculatedNextBillingDate = resolveNextBillingDate({
@@ -308,10 +463,12 @@ const createSubscription = async (req, res) => {
       return res.status(502).json({ error: conversion.error.message });
     }
 
+    const nowIso = new Date().toISOString();
+    const normalizedCurrency = String(currency || 'HUF').toUpperCase();
     const payload = {
       name,
       price,
-      currency,
+      currency: normalizedCurrency,
       ...conversion,
       billing_cycle,
       is_shared,
@@ -325,6 +482,16 @@ const createSubscription = async (req, res) => {
       visibility: normalizeSubscriptionVisibility(visibility),
       share_to_feed: share_to_feed === true,
       logo_url: resolveBrandLogoUrl(name),
+      cancel_url: cancelUrlResult.value,
+      price_history: buildInitialPriceHistory(
+        {
+          price,
+          currency: normalizedCurrency,
+          price_huf: conversion.price_huf,
+        },
+        nowIso
+      ),
+      cancelled_at: is_active === false ? nowIso : null,
     };
 
     const { data, error } = await createSubscriptionRecord(payload);
@@ -430,6 +597,8 @@ const createSubscriptionsBulk = async (req, res) => {
     const allowedBillingCycles = new Set(['weekly', 'monthly', 'yearly']);
     const userId = Number(req.auth.uid) || req.auth.uid;
 
+    const normalizedCancelUrls = [];
+
     for (const item of items) {
       if (!String(item?.name || '').trim()) {
         return res.status(400).json({ error: 'Every subscription requires a name' });
@@ -446,10 +615,19 @@ const createSubscriptionsBulk = async (req, res) => {
       if (!allowedBillingCycles.has(item?.billing_cycle)) {
         return res.status(400).json({ error: `Invalid billing cycle for ${item.name}` });
       }
+
+      const cancelUrlResult = validateAndNormalizeCancelUrl(item?.cancel_url);
+
+      if (cancelUrlResult.error) {
+        return res.status(400).json({ error: cancelUrlResult.error });
+      }
+
+      normalizedCancelUrls.push(cancelUrlResult.value);
     }
 
+    const nowIso = new Date().toISOString();
     const preparedSubscriptions = await Promise.all(
-      items.map(async (item) => {
+      items.map(async (item, index) => {
         const currency = String(item.currency || 'HUF').toUpperCase();
         const conversion = await buildPriceConversionFields(item.price, currency);
 
@@ -480,6 +658,16 @@ const createSubscriptionsBulk = async (req, res) => {
           visibility: normalizeSubscriptionVisibility(item.visibility),
           share_to_feed: item.share_to_feed === true,
           logo_url: resolveBrandLogoUrl(item.name),
+          cancel_url: normalizedCancelUrls[index],
+          price_history: buildInitialPriceHistory(
+            {
+              price: Number(item.price),
+              currency,
+              price_huf: conversion.price_huf,
+            },
+            nowIso
+          ),
+          cancelled_at: null,
         };
       })
     );
@@ -803,7 +991,22 @@ const updateSubscription = async (req, res) => {
       trial_end_date,
       visibility,
       share_to_feed,
+      cancel_url,
     } = req.body;
+
+    const hasCancelUrlInput =
+      Object.prototype.hasOwnProperty.call(req.body, 'cancel_url') && cancel_url !== undefined;
+    let normalizedCancelUrl;
+
+    if (hasCancelUrlInput) {
+      const cancelUrlResult = validateAndNormalizeCancelUrl(cancel_url);
+
+      if (cancelUrlResult.error) {
+        return res.status(400).json({ error: cancelUrlResult.error });
+      }
+
+      normalizedCancelUrl = cancelUrlResult.value;
+    }
 
     const { data: currentSubscription, error: getError } = await getSubscriptionById(id);
 
@@ -819,31 +1022,87 @@ const updateSubscription = async (req, res) => {
       return res.status(403).json({ error: 'Only the owner can update this subscription' });
     }
 
+    const hasPriceInput =
+      Object.prototype.hasOwnProperty.call(req.body, 'price') && price !== undefined;
+    const hasCurrencyInput =
+      Object.prototype.hasOwnProperty.call(req.body, 'currency') && currency !== undefined;
+    const parsedPriceInput =
+      hasPriceInput &&
+      (typeof price === 'number' || (typeof price === 'string' && price.trim() !== ''))
+        ? Number(price)
+        : NaN;
+
+    if (hasPriceInput && (!Number.isFinite(parsedPriceInput) || parsedPriceInput < 0)) {
+      return res.status(400).json({ error: 'Érvénytelen ár' });
+    }
+
+    const currentPriceNum = Number(currentSubscription.price);
+    const resolvedPrice = hasPriceInput ? parsedPriceInput : currentSubscription.price;
+    const currentCurrencyNorm = String(currentSubscription.currency || 'HUF').toUpperCase();
+    const resolvedCurrency = hasCurrencyInput
+      ? String(currency || 'HUF').toUpperCase()
+      : currentCurrencyNorm;
+    const priceChanged = hasPriceInput && Number(resolvedPrice) !== currentPriceNum;
+    const currencyChanged = hasCurrencyInput && resolvedCurrency !== currentCurrencyNorm;
+    const missingPriceHuf =
+      currentSubscription.price_huf === undefined || currentSubscription.price_huf === null;
+    const needsPriceConversion = priceChanged || currencyChanged || missingPriceHuf;
+
+    let conversion = {};
+
+    if (needsPriceConversion) {
+      conversion = await buildPriceConversionFields(resolvedPrice, resolvedCurrency);
+
+      if (conversion.error) {
+        return res.status(502).json({ error: conversion.error.message });
+      }
+    }
+
+    const hasScheduleInput =
+      next_billing_date !== undefined ||
+      start_date !== undefined ||
+      billing_cycle !== undefined ||
+      trial_enabled !== undefined ||
+      trial_end_date !== undefined;
+
     const resolvedStartDate =
       start_date ?? currentSubscription.start_date ?? currentSubscription.next_billing_date;
     const resolvedBillingCycle = billing_cycle ?? currentSubscription.billing_cycle;
-    const resolvedPrice = price ?? currentSubscription.price;
-    const resolvedCurrency = currency ?? currentSubscription.currency;
     const resolvedName = name ?? currentSubscription.name;
     const resolvedVisibility =
       visibility === undefined ? undefined : normalizeSubscriptionVisibility(visibility);
-    const calculatedNextBillingDate = resolveNextBillingDate({
-      nextBillingDate: next_billing_date,
-      startDate: resolvedStartDate,
-      billingCycle: resolvedBillingCycle,
-      trialEnabled: trial_enabled ?? currentSubscription.trial_enabled,
-      trialEndDate: trial_end_date ?? currentSubscription.trial_end_date,
-    });
-    const conversion = await buildPriceConversionFields(resolvedPrice, resolvedCurrency);
+    const calculatedNextBillingDate = hasScheduleInput
+      ? resolveNextBillingDate({
+          nextBillingDate: next_billing_date,
+          startDate: resolvedStartDate,
+          billingCycle: resolvedBillingCycle,
+          trialEnabled: trial_enabled ?? currentSubscription.trial_enabled,
+          trialEndDate: trial_end_date ?? currentSubscription.trial_end_date,
+        })
+      : undefined;
 
-    if (conversion.error) {
-      return res.status(502).json({ error: conversion.error.message });
+    const nextPriceHuf =
+      conversion.price_huf !== undefined ? conversion.price_huf : currentSubscription.price_huf;
+    const updatedPriceHistory =
+      priceChanged || currencyChanged
+        ? buildUpdatedPriceHistory(currentSubscription, {
+            price: resolvedPrice,
+            currency: resolvedCurrency,
+            price_huf: nextPriceHuf,
+          })
+        : undefined;
+
+    let nextCancelledAt;
+    if (currentSubscription.is_active !== false && is_active === false) {
+      nextCancelledAt = new Date().toISOString();
+    } else if (currentSubscription.is_active === false && is_active === true) {
+      nextCancelledAt = null;
     }
 
     const payload = {
       name,
-      price,
-      currency,
+      price: hasPriceInput ? resolvedPrice : undefined,
+      currency: hasCurrencyInput ? resolvedCurrency : undefined,
       ...conversion,
       billing_cycle,
       is_shared,
@@ -855,7 +1114,10 @@ const updateSubscription = async (req, res) => {
       trial_end_date,
       visibility: resolvedVisibility,
       share_to_feed,
-      logo_url: resolveBrandLogoUrl(resolvedName),
+      logo_url: name !== undefined || !currentSubscription.logo_url ? resolveBrandLogoUrl(resolvedName) : undefined,
+      cancel_url: normalizedCancelUrl,
+      price_history: updatedPriceHistory,
+      cancelled_at: nextCancelledAt,
     };
 
     const { data, error } = await updateSubscriptionRecord(id, payload);
@@ -1006,6 +1268,9 @@ const remindSubscriptionSettlement = async (req, res) => {
 };
 
 module.exports = {
+  validateAndNormalizeCancelUrl,
+  buildInitialPriceHistory,
+  buildUpdatedPriceHistory,
   getSubscriptions,
   getSubscription,
   createSubscription,

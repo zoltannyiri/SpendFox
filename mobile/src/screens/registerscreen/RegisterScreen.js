@@ -10,10 +10,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
 import AppLogoComponent from '../../components/logocomponent/AppLogoComponent';
 
 export default function RegisterScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -98,7 +100,8 @@ export default function RegisterScreen({ navigation }) {
     >
       <ScrollView
         className="flex-1"
-        contentContainerClassName="min-h-screen justify-center px-8 pb-36 pt-10"
+        contentContainerClassName="min-h-screen justify-center px-8 pt-10"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 128 }}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
       >

@@ -14,6 +14,7 @@ import { MMKV } from 'react-native-mmkv';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { NativeBaseProvider } from 'native-base';
 import LoginScreen from './src/screens/loginscreen/LoginScreen';
 import RegisterScreen from './src/screens/registerscreen/RegisterScreen';
@@ -443,13 +444,14 @@ class App extends Component {
 
     return (
       <GestureHandlerRootView style={styles.root}>
-        <NativeBaseProvider>
-          <StatusBar barStyle="light-content" backgroundColor="#19386e" />
-          <NavigationContainer
-            ref={navigationRef}
-            linking={linking}
-            onReady={this.openPendingNotificationTarget}
-          >
+        <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+          <NativeBaseProvider initialWindowMetrics={initialWindowMetrics}>
+            <StatusBar barStyle="light-content" backgroundColor="#19386e" />
+            <NavigationContainer
+              ref={navigationRef}
+              linking={linking}
+              onReady={this.openPendingNotificationTarget}
+            >
             <Stack.Navigator
               screenOptions={() => ({
                 headerShown: true,
@@ -570,12 +572,13 @@ class App extends Component {
               )}
             </Stack.Navigator>
           </NavigationContainer>
-          <InAppNotificationBanner
-            notification={foregroundNotification}
-            onAction={this.handleForegroundNotificationAction}
-            onClose={this.closeForegroundNotification}
-          />
-        </NativeBaseProvider>
+            <InAppNotificationBanner
+              notification={foregroundNotification}
+              onAction={this.handleForegroundNotificationAction}
+              onClose={this.closeForegroundNotification}
+            />
+          </NativeBaseProvider>
+        </SafeAreaProvider>
       </GestureHandlerRootView>
     );
   }
