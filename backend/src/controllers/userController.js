@@ -50,7 +50,7 @@ const stripPrivateProfileFields = (data) => {
     return data;
   }
 
-  const { payoutInfo, payout_info, notification_settings, ...rest } = data;
+  const { email, payoutInfo, payout_info, notification_settings, ...rest } = data;
 
   return rest;
 };

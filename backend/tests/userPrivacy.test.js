@@ -25,6 +25,7 @@ describe('userController payoutInfo privacy', () => {
       id: 1,
       full_name: 'Kovács Péter',
       username: 'kovacspeti',
+      email: 'peter@example.com',
       profile_visibility: 'public',
       payoutInfo: {
         revolutTag: 'kovacspeti',
@@ -56,20 +57,23 @@ describe('userController payoutInfo privacy', () => {
       const listRes = createMockRes();
       await getUsers({ query: {}, auth: { uid: '2' } }, listRes);
       assert.equal(listRes.statusCode, 200);
+      assert.equal(listRes.body.data[0].email, undefined);
       assert.equal(listRes.body.data[0].payoutInfo, undefined);
       assert.equal(listRes.body.data[0].payout_info, undefined);
 
-      // 2. GET /users/1 viewed by another user (uid: 2) must NEVER return payoutInfo even on public profile
+      // 2. GET /users/1 viewed by another user (uid: 2) must NEVER return email or payoutInfo even on public profile
       const otherRes = createMockRes();
       await getUser({ params: { id: '1' }, auth: { uid: '2' } }, otherRes);
       assert.equal(otherRes.statusCode, 200);
+      assert.equal(otherRes.body.data.email, undefined);
       assert.equal(otherRes.body.data.payoutInfo, undefined);
       assert.equal(otherRes.body.data.payout_info, undefined);
 
-      // 3. GET /users/1 viewed by self (uid: 1) CAN see own payoutInfo
+      // 3. GET /users/1 viewed by self (uid: 1) CAN see own email and payoutInfo
       const ownRes = createMockRes();
       await getUser({ params: { id: '1' }, auth: { uid: '1' } }, ownRes);
       assert.equal(ownRes.statusCode, 200);
+      assert.equal(ownRes.body.data.email, 'peter@example.com');
       assert.equal(ownRes.body.data.payoutInfo.revolutTag, 'kovacspeti');
     } finally {
       userService.listUsers = origListUsers;

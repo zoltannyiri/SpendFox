@@ -938,7 +938,13 @@ const deleteSubscription = async (req, res) => {
 
     const { data: currentSubscription, error: getError } = await getSubscriptionById(id);
 
-    if (getError || !currentSubscription) {
+    if (getError) {
+      return res
+        .status(getError.message === 'Subscription not found' ? 404 : 500)
+        .json({ error: getError.message });
+    }
+
+    if (!currentSubscription) {
       return res.status(404).json({ error: 'Subscription not found' });
     }
 

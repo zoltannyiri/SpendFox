@@ -173,7 +173,9 @@ export default function SubscriptionsScreen({ navigation }) {
       }
     } catch (err) {
       console.log('Failed to load subscriptions:', err?.response?.data || err?.message);
-      setErrorText('Nem sikerült betölteni az előfizetéseket.');
+      if (!silent) {
+        setErrorText('Nem sikerült betölteni az előfizetéseket.');
+      }
     } finally {
       setLoading(false);
       setLoadingMore(false);

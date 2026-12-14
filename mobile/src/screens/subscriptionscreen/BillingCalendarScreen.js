@@ -354,7 +354,7 @@ export default function BillingCalendarScreen() {
                             ))}
                             {hasOverflow ? (
                               <Text
-                                className={`ml-0.5 text-[8px] font-extrabold leading-2 ${
+                                className={`ml-0.5 text-[8px] font-extrabold leading-3 ${
                                   isSelected ? 'text-white' : 'text-neutral-500'
                                 }`}
                               >

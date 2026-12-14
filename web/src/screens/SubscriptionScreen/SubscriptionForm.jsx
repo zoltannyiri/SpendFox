@@ -264,7 +264,9 @@ const SubscriptionForm = ({ onSuccess, onClose, subscriptionId }) => {
       return;
     }
     setLoading(true);
-    axios.get(import.meta.env.VITE_API_HOST + `/subscriptions/${subscriptionId}`)
+    axios.get(import.meta.env.VITE_API_HOST + `/subscriptions/${subscriptionId}`, {
+      headers: authHeaders,
+    })
       .then((response) => {
         const subscription = response.data.data;
         setFormData(subscription);
