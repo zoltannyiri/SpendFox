@@ -7,6 +7,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StatusBar,
@@ -60,6 +61,7 @@ export default function SubscriptionShareScreen() {
   const [messages, setMessages] = useState([]);
   const [messageBody, setMessageBody] = useState('');
   const [loading, setLoading] = useState(true);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState('');
@@ -84,7 +86,7 @@ export default function SubscriptionShareScreen() {
   const isOwner = role === 'owner';
   const summary = settlementData?.summary;
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async ({ silent = false } = {}) => {
     if (!subscriptionId) {
       setErrorText('Hiányzó előfizetés azonosító.');
       setLoading(false);
@@ -92,14 +94,18 @@ export default function SubscriptionShareScreen() {
     }
 
     try {
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
       setErrorText('');
       const response = await axios.get(`/subscriptions/${subscriptionId}/share/overview`);
       setSubscription(response.data?.data?.subscription || null);
       setRole(response.data?.data?.role || null);
     } catch (err) {
       console.log('Failed to load shared subscription:', err?.response?.data || err?.message);
-      setErrorText(err?.response?.data?.error || 'Nem sikerült betölteni a közös előfizetést.');
+      if (!silent) {
+        setErrorText(err?.response?.data?.error || 'Nem sikerült betölteni a közös előfizetést.');
+      }
     } finally {
       setLoading(false);
     }
@@ -396,6 +402,19 @@ export default function SubscriptionShareScreen() {
     });
   };
 
+  const handlePullRefresh = useCallback(async () => {
+    setPullRefreshing(true);
+    try {
+      await Promise.all([
+        loadOverview({ silent: true }),
+        loadSettlements({ silent: true, targetPeriod: periodKey }),
+        loadMessages({ silent: true }),
+      ]);
+    } finally {
+      setPullRefreshing(false);
+    }
+  }, [loadMessages, loadOverview, loadSettlements, periodKey]);
+
   const ownerDisplayName = getUserName(settlementData?.owner);
 
   return (
@@ -412,6 +431,14 @@ export default function SubscriptionShareScreen() {
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={handlePullRefresh}
+            colors={['#0ca9f2', '#19386e']}
+            tintColor="#0ca9f2"
+          />
+        }
       >
         <CurvedHeader
           title="Közös előfizetés"

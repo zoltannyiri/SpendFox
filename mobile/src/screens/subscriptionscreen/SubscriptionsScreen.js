@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Pressable,
+  RefreshControl,
   ScrollView,
   Text,
   TextInput,
@@ -70,6 +71,7 @@ export default function SubscriptionsScreen({ navigation }) {
   const [subscriptions, setSubscriptions] = useState([]);
   const [categories, setCategories] = useState(FALLBACK_CATEGORIES);
   const [loading, setLoading] = useState(true);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextCursor, setNextCursor] = useState(null);
   const [hasMore, setHasMore] = useState(false);
@@ -135,11 +137,11 @@ export default function SubscriptionsScreen({ navigation }) {
     }
   }, []);
 
-  const loadSubscriptions = useCallback(async ({ cursor = null, append = false } = {}) => {
+  const loadSubscriptions = useCallback(async ({ cursor = null, append = false, silent = false } = {}) => {
     try {
       if (append) {
         setLoadingMore(true);
-      } else {
+      } else if (!silent) {
         setLoading(true);
       }
       setErrorText('');
@@ -210,6 +212,15 @@ export default function SubscriptionsScreen({ navigation }) {
     }, [loadSubscriptions])
   );
 
+  const handlePullRefresh = useCallback(async () => {
+    setPullRefreshing(true);
+    try {
+      await loadSubscriptions({ cursor: null, append: false, silent: true });
+    } finally {
+      setPullRefreshing(false);
+    }
+  }, [loadSubscriptions]);
+
   return (
     <View className="flex-1 bg-[#f3f5f8]">
       <ScrollView
@@ -218,6 +229,14 @@ export default function SubscriptionsScreen({ navigation }) {
         onScroll={handleListScroll}
         scrollEventThrottle={400}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={handlePullRefresh}
+            colors={['#0ca9f2', '#19386e']}
+            tintColor="#0ca9f2"
+          />
+        }
       >
         <CurvedHeader
           title="Előfizetéseim"
@@ -296,8 +315,22 @@ export default function SubscriptionsScreen({ navigation }) {
 
           <View className="mt-7">
             <View className="mb-3 flex-row items-center justify-between">
-              <Text className="text-lg font-extrabold text-black">Lista</Text>
-              {loading ? <ActivityIndicator color={COLORS.blue} size="small" /> : null}
+              <View className="flex-row items-center">
+                <Text className="text-lg font-extrabold text-black">Lista</Text>
+                {loading ? (
+                  <View className="ml-2">
+                    <ActivityIndicator color={COLORS.blue} size="small" />
+                  </View>
+                ) : null}
+              </View>
+              <Pressable
+                className="flex-row items-center rounded-full bg-[#eef7ff] px-3.5 py-2"
+                style={({ pressed }) => [pressed && { opacity: 0.82 }]}
+                onPress={() => navigation.navigate('BillingCalendar')}
+              >
+                <SmallCalendarIcon />
+                <Text className="ml-1.5 text-xs font-extrabold text-[#19386e]">Naptár</Text>
+              </Pressable>
             </View>
 
             {loading ? (
@@ -700,5 +733,14 @@ function ErrorIcon() {
       <Circle cx="29" cy="29" r="29" fill="#fee2e2" />
       <Path d="M22 22l14 14M36 22 22 36" stroke="#dc2626" strokeLinecap="round" strokeWidth="3" />
     </Svg>
+  );
+}
+
+function SmallCalendarIcon() {
+  return (
+    <SvgIcon size={14}>
+      <Rect x="4" y="5" width="16" height="15" rx="3" stroke={COLORS.navy} strokeWidth="2" />
+      <Path d="M8 3v4M16 3v4M4 10h16" stroke={COLORS.navy} strokeLinecap="round" strokeWidth="2" />
+    </SvgIcon>
   );
 }

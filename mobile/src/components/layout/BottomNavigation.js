@@ -18,7 +18,7 @@ const TABS = [
 
 const ROUTE_GROUPS = {
   HomeScreen: ['HomeScreen'],
-  Subscriptions: ['Subscriptions', 'SubscriptionsShow', 'SubscriptionShare'],
+  Subscriptions: ['Subscriptions', 'SubscriptionsShow', 'SubscriptionShare', 'BillingCalendar'],
   SubscriptionsForm: ['SubscriptionsForm'],
   ProfileScreen: ['ProfileScreen'],
   ProfileSettingsScreen: ['ProfileSettingsScreen', 'ProfileSettingsForm'],

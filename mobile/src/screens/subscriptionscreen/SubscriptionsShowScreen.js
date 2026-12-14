@@ -5,6 +5,7 @@ import {
   Image,
   Linking,
   Pressable,
+  RefreshControl,
   ScrollView,
   StatusBar,
   Text,
@@ -53,11 +54,12 @@ export default function SubscriptionsShowScreen() {
   const hasSubscriptionRef = useRef(Boolean(initialSubscription));
   const [loading, setLoading] = useState(!initialSubscription);
   const [refreshing, setRefreshing] = useState(false);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [busyAction, setBusyAction] = useState('');
   const [errorText, setErrorText] = useState('');
   const [logoFailed, setLogoFailed] = useState(false);
 
-  const loadSubscription = useCallback(async () => {
+  const loadSubscription = useCallback(async ({ silent = false } = {}) => {
     if (!subscriptionId) {
       setErrorText('Hiányzó előfizetés azonosító.');
       setLoading(false);
@@ -65,7 +67,9 @@ export default function SubscriptionsShowScreen() {
     }
 
     try {
-      setRefreshing(true);
+      if (!silent) {
+        setRefreshing(true);
+      }
       setErrorText('');
       const response = await axios.get(`/subscriptions/${subscriptionId}`);
       const fresh = response.data?.data;
@@ -91,6 +95,15 @@ export default function SubscriptionsShowScreen() {
       loadSubscription();
     }, [loadSubscription])
   );
+
+  const handlePullRefresh = useCallback(async () => {
+    setPullRefreshing(true);
+    try {
+      await loadSubscription({ silent: true });
+    } finally {
+      setPullRefreshing(false);
+    }
+  }, [loadSubscription]);
 
   const today = useMemo(() => startOfDay(new Date()), []);
   const isOwner = useMemo(
@@ -231,6 +244,14 @@ export default function SubscriptionsShowScreen() {
         className="flex-1"
         contentContainerStyle={{ paddingBottom: getBottomNavScrollPadding(insets.bottom) }}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={handlePullRefresh}
+            colors={['#0ca9f2', '#19386e']}
+            tintColor="#0ca9f2"
+          />
+        }
       >
         <CurvedHeader
           title="Előfizetés"

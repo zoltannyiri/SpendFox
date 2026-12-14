@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Pressable,
+  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -32,10 +33,13 @@ export default function ProfileScreen() {
   const [subscriptions, setSubscriptions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
 
-  const loadProfileData = useCallback(async () => {
+  const loadProfileData = useCallback(async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
 
       const profileResponse = await axios.get('/profile');
       const freshProfile = profileResponse.data?.data;
@@ -65,6 +69,15 @@ export default function ProfileScreen() {
     }, [loadProfileData])
   );
 
+  const handlePullRefresh = useCallback(async () => {
+    setPullRefreshing(true);
+    try {
+      await loadProfileData({ silent: true });
+    } finally {
+      setPullRefreshing(false);
+    }
+  }, [loadProfileData]);
+
   const name = getUserName(profile);
   const email = profile?.email || '';
   const avatar = getUserAvatar(profile);
@@ -80,6 +93,14 @@ export default function ProfileScreen() {
         className="flex-1"
         contentContainerStyle={{ paddingBottom: getBottomNavScrollPadding(insets.bottom) }}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={handlePullRefresh}
+            colors={['#0ca9f2', '#19386e']}
+            tintColor="#0ca9f2"
+          />
+        }
       >
         <CurvedHeader
           title="Profil"

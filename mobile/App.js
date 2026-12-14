@@ -23,6 +23,7 @@ import ProfileScreen from './src/screens/profilescreen/ProfileScreen';
 import SubscriptionsScreen from './src/screens/subscriptionscreen/SubscriptionsScreen';
 import SubscriptionsShowScreen from './src/screens/subscriptionscreen/SubscriptionsShowScreen';
 import SubscriptionsFormScreen from './src/screens/subscriptionscreen/SubscriptionsFormScreen';
+import BillingCalendarScreen from './src/screens/subscriptionscreen/BillingCalendarScreen';
 import SubscriptionShareScreen from './src/screens/subscriptionscreen/SubscriptionShareScreen';
 import SubscriptionJoinScreen from './src/screens/subscriptionscreen/SubscriptionJoinScreen';
 import ProfileSettingsScreen from './src/screens/profilesettingsscreen/ProfileSettingsScreen';
@@ -533,6 +534,14 @@ class App extends Component {
                     component={SubscriptionsFormScreen}
                     options={{
                       title: 'Előfizetés hozzáadása',
+                      headerShown: false,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="BillingCalendar"
+                    component={BillingCalendarScreen}
+                    options={{
+                      title: 'Fizetési naptár',
                       headerShown: false,
                     }}
                   />

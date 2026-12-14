@@ -5,6 +5,7 @@ import {
   Image,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -44,10 +45,13 @@ export default function HomeScreen() {
   const [appUpdate, setAppUpdate] = useState(null);
   const [loading, setLoading] = useState(true);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
 
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
 
       const profileResponse = await axios.get('/profile');
       const freshProfile = profileResponse.data?.data;
@@ -88,6 +92,15 @@ export default function HomeScreen() {
     }, [loadDashboard])
   );
 
+  const handlePullRefresh = useCallback(async () => {
+    setPullRefreshing(true);
+    try {
+      await loadDashboard({ silent: true });
+    } finally {
+      setPullRefreshing(false);
+    }
+  }, [loadDashboard]);
+
   const profileName = getUserName(profile);
   const profileAvatar = getUserAvatar(profile);
   const summary = useMemo(
@@ -119,10 +132,23 @@ export default function HomeScreen() {
         className="flex-1"
         contentContainerStyle={{ paddingBottom: getBottomNavScrollPadding(insets.bottom) }}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={handlePullRefresh}
+            colors={['#0ca9f2', '#19386e']}
+            tintColor="#0ca9f2"
+          />
+        }
       >
         <CurvedHeader
           title="SpendFox"
           subtitle="Előfizetések, tisztán és átláthatóan"
+          left={
+            <HeaderIconButton onPress={() => navigation.navigate('BillingCalendar', { subscriptions })}>
+              <HeaderCalendarIcon />
+            </HeaderIconButton>
+          }
           right={
             <HeaderIconButton onPress={() => navigation.navigate('ProfileSettingsScreen')}>
               <SettingsIcon />
@@ -279,6 +305,12 @@ export default function HomeScreen() {
                   label="Előfizetéseim"
                   description="Lista, módosítás és törlés"
                   onPress={() => navigation.navigate('Subscriptions')}
+                />
+                <ActionRow
+                  icon={<CalendarIcon />}
+                  label="Fizetési naptár"
+                  description="Havi levonások és próbaidők naptárban"
+                  onPress={() => navigation.navigate('BillingCalendar', { subscriptions })}
                 />
                 <ActionRow
                   icon={<ProfileIcon />}
@@ -695,6 +727,15 @@ function CalendarIcon() {
     <SvgIcon>
       <Rect x="4" y="5" width="16" height="15" rx="3" stroke="#19386e" strokeWidth="1.8" />
       <Path d="M8 3v4M16 3v4M4 10h16" stroke="#19386e" strokeLinecap="round" strokeWidth="1.8" />
+    </SvgIcon>
+  );
+}
+
+function HeaderCalendarIcon() {
+  return (
+    <SvgIcon size={19}>
+      <Rect x="4" y="5" width="16" height="15" rx="3" stroke="#111" strokeWidth="1.8" />
+      <Path d="M8 3v4M16 3v4M4 10h16" stroke="#111" strokeLinecap="round" strokeWidth="1.8" />
     </SvgIcon>
   );
 }
