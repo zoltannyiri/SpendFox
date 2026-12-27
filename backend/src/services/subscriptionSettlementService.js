@@ -4,6 +4,7 @@ const { sendPushToUser } = require('./pushTokenService');
 const { emitSubscriptionSettlementUpdated } = require('./socketService');
 const { getSubscriptionShareAccess } = require('./subscriptionShareService');
 const { hasAnyPayoutInfo, sanitizePayoutInfo } = require('../utils/payoutInfo');
+const { buildSubscriptionNotificationData } = require('../templates/notifications/subscriptionPushTemplate');
 
 const subscriptionsCollection = db.collection('subscriptions');
 const shareInvitesCollection = db.collection('subscription_share_invites');
@@ -500,12 +501,13 @@ const createSubscriptionSettlementService = (deps = {}) => {
         uid: String(subscription.user_id),
         title: `${subscription.name || 'Közös előfizetés'} – befizetés jelezve`,
         body: `${memberName} jelezte, hogy elutalta a(z) ${amountText} részt (${subscription.name || 'Előfizetés'} – ${monthLabel}).`,
-        data: {
+        data: buildSubscriptionNotificationData({
           type: 'subscription_settlement_marked_paid',
-          subscriptionId: String(subscription.id),
+          screen: 'SubscriptionShare',
+          subscriptionId: subscription.id,
           periodKey,
-          memberId: String(memberId),
-        },
+          extra: { memberId },
+        }),
       }).catch((err) => {
         console.log('[push] failed to send mark-paid notification:', err?.message || err);
       });
@@ -607,12 +609,13 @@ const createSubscriptionSettlementService = (deps = {}) => {
         uid: String(memberId),
         title: `${subscription.name || 'Közös előfizetés'} – befizetés jóváhagyva`,
         body: `${ownerName} jóváhagyta a(z) ${monthLabel} havi befizetésedet (${subscription.name || 'Előfizetés'}).`,
-        data: {
+        data: buildSubscriptionNotificationData({
           type: 'subscription_settlement_confirmed',
-          subscriptionId: String(subscription.id),
+          screen: 'SubscriptionShare',
+          subscriptionId: subscription.id,
           periodKey,
-          memberId: String(memberId),
-        },
+          extra: { memberId },
+        }),
       }).catch((err) => {
         console.log('[push] failed to send confirm notification:', err?.message || err);
       });
@@ -785,12 +788,13 @@ const createSubscriptionSettlementService = (deps = {}) => {
         uid: String(memberId),
         title: `Fizetési emlékeztető – ${subscription.name || 'Közös előfizetés'}`,
         body: `${ownerName} barátságosan emlékeztet a(z) ${monthLabel} havi részedre: ${amountText} (${subscription.name || 'Előfizetés'}).`,
-        data: {
+        data: buildSubscriptionNotificationData({
           type: 'subscription_settlement_reminder',
-          subscriptionId: String(subscription.id),
+          screen: 'SubscriptionShare',
+          subscriptionId: subscription.id,
           periodKey,
-          memberId: String(memberId),
-        },
+          extra: { memberId },
+        }),
       });
 
       const successCount = Number(pushResult?.data?.successCount || 0);

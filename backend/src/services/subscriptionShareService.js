@@ -4,6 +4,7 @@ const { getNextId } = require('./counterService');
 const { areFriends } = require('./friendService');
 const { getUserById } = require('./userService');
 const { sendPushToUser } = require('./pushTokenService');
+const { buildSubscriptionNotificationData } = require('../templates/notifications/subscriptionPushTemplate');
 
 const subscriptionsCollection = db.collection('subscriptions');
 const shareInvitesCollection = db.collection('subscription_share_invites');
@@ -338,11 +339,12 @@ const sendShareInvitePush = async (invite) => {
     uid: invite.receiver_id,
     title: 'Új közös előfizetés meghívó',
     body: `${ownerName} meghívott: ${subscriptionName}`,
-    data: {
+    data: buildSubscriptionNotificationData({
       type: 'subscription_share_invite',
-      subscriptionId: String(invite.subscription_id || ''),
-      inviteId: String(invite.id || ''),
-    },
+      screen: 'SubscriptionShare',
+      subscriptionId: invite.subscription_id,
+      extra: { inviteId: invite.id },
+    }),
   });
 };
 

@@ -3,6 +3,7 @@ const { getNextId } = require('./counterService');
 const { getUserById } = require('./userService');
 const { getSubscriptionShareAccess } = require('./subscriptionShareService');
 const { sendPushToUser } = require('./pushTokenService');
+const { buildSubscriptionNotificationData } = require('../templates/notifications/subscriptionPushTemplate');
 
 const messagesCollection = db.collection('subscription_share_messages');
 const subscriptionsCollection = db.collection('subscriptions');
@@ -174,10 +175,11 @@ const notifyShareMessageReceivers = async ({ currentUserId, subscriptionId, mess
         uid,
         title: `Új üzenet: ${subscription.name || 'közös előfizetés'}`,
         body: `${senderName}: ${body}`,
-        data: {
+        data: buildSubscriptionNotificationData({
           type: 'subscription_share_message',
-          subscriptionId: String(subscriptionId),
-        },
+          screen: 'SubscriptionShare',
+          subscriptionId,
+        }),
       })
     )
   );

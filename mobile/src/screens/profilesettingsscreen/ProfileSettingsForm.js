@@ -27,6 +27,8 @@ import { EMPTY_PAYOUT_INFO } from '../../utils/paymentHelpers';
 
 const storage = new MMKV();
 
+// Ideiglenesen kikommentelve: a közösségi/feed funkciók jelenleg nincsenek használatban
+/*
 const visibilityOptions = [
   {
     id: 'private',
@@ -78,6 +80,7 @@ function mergeNotificationSettings(settings = {}) {
     },
   };
 }
+*/
 
 export default function ProfileSettingsForm() {
   const navigation = useNavigation();
@@ -89,11 +92,12 @@ export default function ProfileSettingsForm() {
   const [avatarUrl, setAvatarUrl] = useState('');
   const [bio, setBio] = useState('');
   const [location, setLocation] = useState('');
-  const [profileVisibility, setProfileVisibility] = useState('private');
-  const [publicProfileEnabled, setPublicProfileEnabled] = useState(false);
-  const [notificationSettings, setNotificationSettings] = useState(() =>
-    mergeNotificationSettings()
-  );
+  // Ideiglenesen kikommentelve: a közösségi/feed funkciók jelenleg nincsenek használatban
+  // const [profileVisibility, setProfileVisibility] = useState('private');
+  // const [publicProfileEnabled, setPublicProfileEnabled] = useState(false);
+  // const [notificationSettings, setNotificationSettings] = useState(() =>
+  //   mergeNotificationSettings()
+  // );
   const [payoutInfo, setPayoutInfo] = useState(() => ({ ...EMPTY_PAYOUT_INFO }));
   const [monthlyBudget, setMonthlyBudget] = useState('');
   const [saving, setSaving] = useState(false);
@@ -142,9 +146,10 @@ export default function ProfileSettingsForm() {
     setAvatarUrl(profile?.avatar_url || profile?.user_metadata?.avatar_url || '');
     setBio(profile?.bio || '');
     setLocation(profile?.location || '');
-    setProfileVisibility(profile?.profile_visibility || 'private');
-    setPublicProfileEnabled(Boolean(profile?.public_profile_enabled));
-    setNotificationSettings(mergeNotificationSettings(profile?.notification_settings));
+    // Ideiglenesen kikommentelve: a közösségi/feed funkciók jelenleg nincsenek használatban
+    // setProfileVisibility(profile?.profile_visibility || 'private');
+    // setPublicProfileEnabled(Boolean(profile?.public_profile_enabled));
+    // setNotificationSettings(mergeNotificationSettings(profile?.notification_settings));
     setPayoutInfo({
       ...EMPTY_PAYOUT_INFO,
       ...(profile?.payoutInfo || profile?.payout_info || {}),
@@ -158,6 +163,8 @@ export default function ProfileSettingsForm() {
     );
   };
 
+  // Ideiglenesen kikommentelve: a közösségi/feed funkciók jelenleg nincsenek használatban
+  /*
   const updateFeedAutoShare = (field, value) => {
     setNotificationSettings((previous) => {
       const merged = mergeNotificationSettings(previous);
@@ -171,6 +178,7 @@ export default function ProfileSettingsForm() {
       };
     });
   };
+  */
 
   const handleSave = async () => {
     try {
@@ -211,9 +219,10 @@ export default function ProfileSettingsForm() {
         avatar_url: avatarUrl.trim() || null,
         bio: bio.trim() || null,
         location: location.trim() || null,
-        public_profile_enabled: publicProfileEnabled,
-        profile_visibility: profileVisibility,
-        notification_settings: notificationSettings,
+        // Ideiglenesen kikommentelve: a közösségi/feed mezők meglévő értékei változatlanul megmaradnak a szerveren
+        // public_profile_enabled: publicProfileEnabled,
+        // profile_visibility: profileVisibility,
+        // notification_settings: notificationSettings,
         payoutInfo,
         monthly_budget_huf: normalizedMonthlyBudget,
       };
@@ -445,6 +454,8 @@ export default function ProfileSettingsForm() {
             </View>
           </View>
 
+          {/* Ideiglenesen kikommentelve: a közösségi/feed funkciók jelenleg nincsenek használatban */}
+          {/*
           <View className="mt-6 rounded-[28px] bg-white p-4" style={cardShadow}>
             <Text className="text-base font-extrabold text-black">Profil láthatóság</Text>
             <Text className="mt-1 text-sm font-semibold leading-5 text-neutral-500">
@@ -507,6 +518,7 @@ export default function ProfileSettingsForm() {
               ))}
             </View>
           </View>
+          */}
 
           <View className="mt-6 rounded-[28px] bg-white p-4" style={cardShadow}>
             <View className="flex-row items-center justify-between">
@@ -595,6 +607,8 @@ function FieldLabel({ label }) {
   );
 }
 
+// Ideiglenesen kikommentelve: a közösségi/feed funkciók jelenleg nincsenek használatban
+/*
 function ToggleRow({ title, text, value, onChange }) {
   return (
     <Pressable
@@ -615,6 +629,7 @@ function ToggleRow({ title, text, value, onChange }) {
     </Pressable>
   );
 }
+*/
 
 function getStoredUser() {
   try {

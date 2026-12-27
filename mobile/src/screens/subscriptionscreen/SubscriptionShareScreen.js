@@ -50,9 +50,12 @@ export default function SubscriptionShareScreen() {
   const profileId = getStoredUser()?.id;
   const [subscription, setSubscription] = useState(initialSubscription || null);
   const [role, setRole] = useState(route.params?.role || null);
-  const [periodKey, setPeriodKey] = useState(
-    () => route.params?.periodKey || getCurrentPeriodKey()
-  );
+  const [periodKey, setPeriodKey] = useState(() => {
+    const incoming = route.params?.periodKey;
+    return typeof incoming === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(incoming)
+      ? incoming
+      : getCurrentPeriodKey();
+  });
   const [settlementData, setSettlementData] = useState(null);
   const [settlementLoading, setSettlementLoading] = useState(true);
   const [settlementBusy, setSettlementBusy] = useState(false);

@@ -7,8 +7,10 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const InAppNotificationBanner = ({ notification, onClose, onAction }) => {
+  const insets = useSafeAreaInsets();
   const translateY = useRef(new Animated.Value(-120)).current;
   const dragY = useRef(new Animated.Value(0)).current;
 
@@ -55,6 +57,8 @@ const InAppNotificationBanner = ({ notification, onClose, onAction }) => {
   }
 
   const bannerTranslateY = Animated.add(translateY, dragY);
+  const canOpen = Boolean(notification.onAction || notification.actionLabel);
+  const topOffset = Math.max(Number(insets?.top) || 0, 10) + 6;
 
   return (
     <Animated.View
@@ -63,29 +67,40 @@ const InAppNotificationBanner = ({ notification, onClose, onAction }) => {
       style={[
         styles.container,
         {
+          top: topOffset,
           transform: [{ translateY: bannerTranslateY }],
         },
       ]}
     >
-      <Pressable
-        onPress={notification.actionLabel ? onAction : undefined}
-        style={styles.banner}
-      >
-        <View style={styles.icon}>
-          <Text style={styles.iconText}>S</Text>
-        </View>
-        <View style={styles.content}>
-          <Text numberOfLines={1} style={styles.title}>
-            {notification.title || 'SpendFox'}
-          </Text>
-          <Text numberOfLines={2} style={styles.body}>
-            {notification.body || 'Új értesítés érkezett.'}
-          </Text>
-        </View>
-        {notification.actionLabel ? (
-          <Text style={styles.action}>{notification.actionLabel}</Text>
-        ) : null}
-      </Pressable>
+      <View style={styles.banner}>
+        <Pressable
+          onPress={canOpen ? () => onAction?.(notification.data) : undefined}
+          style={styles.pressableContent}
+        >
+          <View style={styles.icon}>
+            <Text style={styles.iconText}>S</Text>
+          </View>
+          <View style={styles.content}>
+            <Text numberOfLines={1} style={styles.title}>
+              {notification.title || 'SpendFox'}
+            </Text>
+            <Text numberOfLines={2} style={styles.body}>
+              {notification.body || 'Új értesítés érkezett.'}
+            </Text>
+          </View>
+          {notification.actionLabel ? (
+            <Text style={styles.action}>{notification.actionLabel}</Text>
+          ) : null}
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Értesítés bezárása"
+          hitSlop={8}
+          onPress={onClose}
+          style={styles.closeButton}
+        >
+          <Text style={styles.closeText}>×</Text>
+        </Pressable>
+      </View>
     </Animated.View>
   );
 };
@@ -95,7 +110,6 @@ const styles = StyleSheet.create({
     left: 16,
     position: 'absolute',
     right: 16,
-    top: 14,
     zIndex: 9999,
   },
   banner: {
@@ -104,13 +118,19 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     elevation: 10,
     flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 14,
+    gap: 8,
+    paddingHorizontal: 12,
     paddingVertical: 12,
     shadowColor: '#020617',
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.22,
     shadowRadius: 22,
+  },
+  pressableContent: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: 12,
   },
   body: {
     color: '#cbd5e1',
@@ -143,6 +163,20 @@ const styles = StyleSheet.create({
     color: '#93c5fd',
     fontSize: 12,
     fontWeight: '900',
+  },
+  closeButton: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: 12,
+    height: 28,
+    justifyContent: 'center',
+    width: 28,
+  },
+  closeText: {
+    color: '#cbd5e1',
+    fontSize: 18,
+    fontWeight: '700',
+    lineHeight: 20,
   },
 });
 

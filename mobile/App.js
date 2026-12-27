@@ -31,6 +31,7 @@ import ProfileSettingsForm from './src/screens/profilesettingsscreen/ProfileSett
 import { setupPushListeners, syncPushTokenVersion } from './src/services/push/PushTokenService';
 import InAppNotificationBanner from './src/components/notification/InAppNotificationBanner';
 import { clearOfflineCache } from './src/utils/offlineCache';
+import { resolveNotificationNavigationTarget } from './src/utils/notificationNavigation';
 
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -330,51 +331,64 @@ class App extends Component {
   };
 
   openPendingNotificationTarget = () => {
-    const pendingSubscriptionId = storage.getString('pendingShareSubscriptionId');
-
-    if (!pendingSubscriptionId) {
+    if (!this.state.userToken || !navigationRef.isReady()) {
       return;
     }
 
-    const pendingPeriodKey = storage.getString('pendingSharePeriodKey');
+    const rawPendingTarget = storage.getString('pendingNotificationTarget');
+    const legacySubscriptionId = storage.getString('pendingShareSubscriptionId');
+    const legacyPeriodKey = storage.getString('pendingSharePeriodKey');
+
+    let target = null;
+
+    if (rawPendingTarget) {
+      storage.delete('pendingNotificationTarget');
+      try {
+        const parsed = JSON.parse(rawPendingTarget);
+        if (parsed?.name && parsed?.params) {
+          target = parsed;
+        }
+      } catch {
+        target = null;
+      }
+    }
+
+    if (!target && legacySubscriptionId) {
+      target = resolveNotificationNavigationTarget({
+        screen: 'SubscriptionShare',
+        subscriptionId: legacySubscriptionId,
+        ...(legacyPeriodKey ? { periodKey: legacyPeriodKey } : {}),
+      });
+    }
 
     storage.delete('pendingShareSubscriptionId');
     storage.delete('pendingSharePeriodKey');
+
+    if (!target) {
+      return;
+    }
+
     setTimeout(() => {
-      if (navigationRef.isReady()) {
-        navigationRef.navigate('SubscriptionShare', {
-          subscriptionId: pendingSubscriptionId,
-          ...(pendingPeriodKey ? { periodKey: pendingPeriodKey } : {}),
-        });
+      if (this.state.userToken && navigationRef.isReady()) {
+        navigationRef.navigate(target.name, target.params);
       }
     }, 0);
   };
 
   handlePushNotificationOpen = (remoteMessage) => {
     const data = remoteMessage?.data || {};
-    const shareTypes = [
-      'subscription_share_message',
-      'subscription_settlement_marked_paid',
-      'subscription_settlement_confirmed',
-      'subscription_settlement_reminder',
-    ];
+    const target = resolveNotificationNavigationTarget(data);
 
-    if (shareTypes.includes(data.type) && data.subscriptionId) {
-      if (!this.state.userToken || !navigationRef.isReady()) {
-        storage.set('pendingShareSubscriptionId', String(data.subscriptionId));
-        if (data.periodKey) {
-          storage.set('pendingSharePeriodKey', String(data.periodKey));
-        } else {
-          storage.delete('pendingSharePeriodKey');
-        }
-        return;
-      }
-
-      navigationRef.navigate('SubscriptionShare', {
-        subscriptionId: String(data.subscriptionId),
-        ...(data.periodKey ? { periodKey: String(data.periodKey) } : {}),
-      });
+    if (!target) {
+      return;
     }
+
+    if (!this.state.userToken || !navigationRef.isReady()) {
+      storage.set('pendingNotificationTarget', JSON.stringify(target));
+      return;
+    }
+
+    navigationRef.navigate(target.name, target.params);
   };
 
   syncPushTokenVersionIfAvailable = async () => {
@@ -435,6 +449,9 @@ class App extends Component {
 
   logout = () => {
     clearOfflineCache();
+    storage.delete('pendingNotificationTarget');
+    storage.delete('pendingShareSubscriptionId');
+    storage.delete('pendingSharePeriodKey');
     storage.delete('userToken');
     storage.delete('refreshToken');
     storage.delete('tokenExpiresAt');

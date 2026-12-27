@@ -14,6 +14,7 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import axios from 'axios';
 import { APP_VERSION } from '../../config/appVersion';
 import { downloadAndInstallUpdate } from '../appUpdate/ApkUpdateService';
+import { resolveNotificationNavigationTarget } from '../../utils/notificationNavigation';
 
 function getMessagingInstance() {
   return getMessaging(getApp());
@@ -67,26 +68,22 @@ export function setupPushListeners({ onForegroundNotification, onNotificationOpe
     const body =
       remoteMessage?.notification?.body ??
       'Új értesítés érkezett a SpendFoxtól.';
-    const downloadUrl = remoteMessage?.data?.downloadUrl;
-    const openableNotificationTypes = [
-      'subscription_share_message',
-      'subscription_settlement_marked_paid',
-      'subscription_settlement_confirmed',
-      'subscription_settlement_reminder',
-    ];
+    const data = remoteMessage?.data || {};
+    const downloadUrl = data.downloadUrl;
 
-    if (remoteMessage?.data?.type === 'app_update' && downloadUrl) {
+    if (data.type === 'app_update' && downloadUrl) {
       onForegroundNotification?.({
         id: remoteMessage?.messageId || `${Date.now()}`,
         title,
         body,
+        data,
         actionLabel: 'Letöltés',
         onAction: () =>
           downloadAndInstallUpdate(
             {
               apkUrl: downloadUrl,
-              versionCode: remoteMessage?.data?.versionCode,
-              versionName: remoteMessage?.data?.versionName,
+              versionCode: data.versionCode,
+              versionName: data.versionName,
             },
             { showStartedAlert: true }
           ),
@@ -94,16 +91,15 @@ export function setupPushListeners({ onForegroundNotification, onNotificationOpe
       return;
     }
 
+    const navigationTarget = resolveNotificationNavigationTarget(data);
+
     onForegroundNotification?.({
       id: remoteMessage?.messageId || `${Date.now()}`,
       title,
       body,
-      actionLabel: openableNotificationTypes.includes(remoteMessage?.data?.type)
-        ? 'Megnyitás'
-        : undefined,
-      onAction: openableNotificationTypes.includes(remoteMessage?.data?.type)
-        ? () => onNotificationOpen?.(remoteMessage)
-        : undefined,
+      data,
+      actionLabel: navigationTarget ? 'Megnyitás' : undefined,
+      onAction: navigationTarget ? () => onNotificationOpen?.(remoteMessage) : undefined,
     });
   });
 

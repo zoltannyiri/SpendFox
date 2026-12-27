@@ -3,14 +3,19 @@ const { sendPushToUser } = require('./pushTokenService');
 const { sendEmail } = require('./emailService');
 const { sendAppUpdateNotifications } = require('./appUpdateNotificationService');
 const { getNextBillingDate } = require('./subscriptionReminderService');
-const { buildSubscriptionPushNotification } = require('../templates/notifications/subscriptionPushTemplate');
+const {
+  buildSubscriptionNotificationData,
+  buildSubscriptionPushNotification,
+  buildTrialEndingPushNotification,
+} = require('../templates/notifications/subscriptionPushTemplate');
 const { buildSubscriptionEmail } = require('../templates/notifications/subscriptionEmailTemplate');
 
-const usersCollection = db.collection('users');
-const subscriptionsCollection = db.collection('subscriptions');
-const notificationLogsCollection = db.collection('notification_logs');
+const defaultUsersCollection = db.collection('users');
+const defaultSubscriptionsCollection = db.collection('subscriptions');
+const defaultNotificationLogsCollection = db.collection('notification_logs');
 
 const DEFAULT_DAYS_BEFORE = 3;
+const TRIAL_ENDING_LEAD_DAYS = 2;
 const NOTIFICATION_HOUR = 10;
 
 let schedulerInterval = null;
@@ -19,6 +24,10 @@ let lastRunDate = null;
 const parseDateOnly = (value) => {
   if (!value) {
     return null;
+  }
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
   }
 
   if (typeof value === 'object' && typeof value._seconds === 'number') {
@@ -38,6 +47,9 @@ const parseDateOnly = (value) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+const startOfDay = (date) =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
 const formatDateOnly = (date) => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -48,6 +60,47 @@ const formatDateOnly = (date) => {
 
 const addDays = (date, days) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+
+const getDaysUntilDate = (targetDate, today = startOfDay(new Date())) => {
+  const parsedTarget = parseDateOnly(targetDate);
+  const parsedToday = parseDateOnly(today);
+
+  if (!parsedTarget || !parsedToday) {
+    return null;
+  }
+
+  const targetUtc = Date.UTC(
+    parsedTarget.getFullYear(),
+    parsedTarget.getMonth(),
+    parsedTarget.getDate()
+  );
+  const todayUtc = Date.UTC(
+    parsedToday.getFullYear(),
+    parsedToday.getMonth(),
+    parsedToday.getDate()
+  );
+
+  return Math.round((targetUtc - todayUtc) / (24 * 60 * 60 * 1000));
+};
+
+const shouldSendTrialEndingReminder = (
+  subscription,
+  today = startOfDay(new Date()),
+  leadDays = TRIAL_ENDING_LEAD_DAYS
+) => {
+  if (
+    !subscription ||
+    subscription.is_active === false ||
+    subscription.trial_enabled !== true ||
+    !subscription.trial_end_date
+  ) {
+    return false;
+  }
+
+  const daysUntilTrialEnd = getDaysUntilDate(subscription.trial_end_date, today);
+
+  return daysUntilTrialEnd === leadDays;
+};
 
 const normalizeReminderDays = (notificationSettings) => {
   const values = Array.isArray(notificationSettings?.days_before_list)
@@ -67,31 +120,27 @@ const getNotificationSettings = (user) => ({
   reminder_days: normalizeReminderDays(user?.notification_settings),
 });
 
-const wasSent = async ({
+const buildNotificationLogDocId = ({
   userId,
   subscriptionId,
   targetDate,
   channel,
   daysBefore,
   reminderType,
-}) => {
-  const docId = `${userId}_${subscriptionId}_${reminderType}_${targetDate}_${daysBefore}_${channel}`;
-  const doc = await notificationLogsCollection.doc(docId).get();
+}) => `${userId}_${subscriptionId}_${reminderType}_${targetDate}_${daysBefore}_${channel}`;
+
+const wasSent = async (params, logsCollection = defaultNotificationLogsCollection) => {
+  const docId = buildNotificationLogDocId(params);
+  const doc = await logsCollection.doc(docId).get();
 
   return doc.exists;
 };
 
-const markSent = async ({
-  userId,
-  subscriptionId,
-  targetDate,
-  channel,
-  daysBefore,
-  reminderType,
-}) => {
-  const docId = `${userId}_${subscriptionId}_${reminderType}_${targetDate}_${daysBefore}_${channel}`;
+const markSent = async (params, logsCollection = defaultNotificationLogsCollection) => {
+  const docId = buildNotificationLogDocId(params);
+  const { userId, subscriptionId, targetDate, channel, daysBefore, reminderType } = params;
 
-  await notificationLogsCollection.doc(docId).set({
+  await logsCollection.doc(docId).set({
     user_id: userId,
     subscription_id: subscriptionId,
     target_date: targetDate,
@@ -110,16 +159,27 @@ const getMatchingReminderDaysBefore = ({ today, nextBillingDate, reminderDays })
   );
 };
 
-const buildDueReminderEvents = ({ subscription, today, reminderDays }) =>
-  [
-    {
-      reminderType: 'billing',
-      targetDate: getNextBillingDate(subscription, today),
-    },
+const buildDueReminderEvents = ({ subscription, today, reminderDays }) => {
+  const trialEndDate =
     subscription.trial_enabled && subscription.trial_end_date
+      ? parseDateOnly(subscription.trial_end_date)
+      : null;
+  const nextBillingDate = getNextBillingDate(subscription, today);
+  const skipBillingDuringTrial =
+    Boolean(trialEndDate && nextBillingDate) &&
+    startOfDay(nextBillingDate).getTime() <= startOfDay(trialEndDate).getTime();
+
+  return [
+    !skipBillingDuringTrial
+      ? {
+          reminderType: 'billing',
+          targetDate: nextBillingDate,
+        }
+      : null,
+    trialEndDate
       ? {
           reminderType: 'trial',
-          targetDate: parseDateOnly(subscription.trial_end_date),
+          targetDate: trialEndDate,
         }
       : null,
   ]
@@ -133,9 +193,17 @@ const buildDueReminderEvents = ({ subscription, today, reminderDays }) =>
       }),
     }))
     .filter((event) => event.daysBefore);
+};
 
-const sendDueSubscriptionNotifications = async (now = new Date()) => {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+const sendDueSubscriptionNotifications = async (now = new Date(), deps = {}) => {
+  const usersCollection = deps.usersCollection || defaultUsersCollection;
+  const subscriptionsCollection = deps.subscriptionsCollection || defaultSubscriptionsCollection;
+  const notificationLogsCollection =
+    deps.notificationLogsCollection || defaultNotificationLogsCollection;
+  const pushToUser = deps.sendPushToUser || sendPushToUser;
+  const emailSender = deps.sendEmail || sendEmail;
+
+  const today = startOfDay(now);
   const usersSnapshot = await usersCollection.get();
 
   for (const userDoc of usersSnapshot.docs) {
@@ -160,6 +228,41 @@ const sendDueSubscriptionNotifications = async (now = new Date()) => {
         id: Number(subscriptionDoc.id) || subscriptionDoc.id,
         ...subscriptionDoc.data(),
       };
+
+      // Automatic 2-day trial ending push notification (independent of custom days_before_list)
+      if (
+        settings.push_enabled &&
+        shouldSendTrialEndingReminder(subscription, today, TRIAL_ENDING_LEAD_DAYS)
+      ) {
+        const trialEndDate = parseDateOnly(subscription.trial_end_date);
+        const targetDate = formatDateOnly(trialEndDate);
+        const trialLogParams = {
+          userId: user.id,
+          subscriptionId: subscription.id,
+          targetDate,
+          daysBefore: TRIAL_ENDING_LEAD_DAYS,
+          reminderType: 'trial_ending',
+          channel: 'push',
+        };
+        const alreadySentTrialPush = await wasSent(trialLogParams, notificationLogsCollection);
+
+        if (!alreadySentTrialPush) {
+          const message = buildTrialEndingPushNotification({
+            subscription,
+            trialEndDate,
+            daysBefore: TRIAL_ENDING_LEAD_DAYS,
+          });
+
+          await pushToUser({
+            uid: user.id,
+            title: message.title,
+            body: message.body,
+            data: message.data,
+          });
+          await markSent(trialLogParams, notificationLogsCollection);
+        }
+      }
+
       const reminderEvents = buildDueReminderEvents({
         subscription,
         today,
@@ -170,15 +273,20 @@ const sendDueSubscriptionNotifications = async (now = new Date()) => {
         const { reminderType, targetDate: reminderDate, daysBefore } = reminderEvent;
         const targetDate = formatDateOnly(reminderDate);
 
-        if (settings.push_enabled) {
-          const alreadySent = await wasSent({
+        // Skip duplicate push if automatic 2-day trial ending push already covers this event
+        const coveredByAutoTrialPush =
+          reminderType === 'trial' && Number(daysBefore) === TRIAL_ENDING_LEAD_DAYS;
+
+        if (settings.push_enabled && !coveredByAutoTrialPush) {
+          const pushLogParams = {
             userId: user.id,
             subscriptionId: subscription.id,
             targetDate,
             daysBefore,
             reminderType,
             channel: 'push',
-          });
+          };
+          const alreadySent = await wasSent(pushLogParams, notificationLogsCollection);
 
           if (!alreadySent) {
             const message = buildSubscriptionPushNotification({
@@ -188,32 +296,26 @@ const sendDueSubscriptionNotifications = async (now = new Date()) => {
               reminderType,
             });
 
-            await sendPushToUser({
+            await pushToUser({
               uid: user.id,
               title: message.title,
               body: message.body,
               data: message.data,
             });
-            await markSent({
-              userId: user.id,
-              subscriptionId: subscription.id,
-              targetDate,
-              daysBefore,
-              reminderType,
-              channel: 'push',
-            });
+            await markSent(pushLogParams, notificationLogsCollection);
           }
         }
 
         if (settings.email_enabled) {
-          const alreadySent = await wasSent({
+          const emailLogParams = {
             userId: user.id,
             subscriptionId: subscription.id,
             targetDate,
             daysBefore,
             reminderType,
             channel: 'email',
-          });
+          };
+          const alreadySent = await wasSent(emailLogParams, notificationLogsCollection);
 
           if (!alreadySent) {
             const email = buildSubscriptionEmail({
@@ -224,20 +326,13 @@ const sendDueSubscriptionNotifications = async (now = new Date()) => {
               reminderType,
             });
 
-            await sendEmail({
+            await emailSender({
               to: user.email,
               subject: email.subject,
               text: email.text,
               html: email.html,
             });
-            await markSent({
-              userId: user.id,
-              subscriptionId: subscription.id,
-              targetDate,
-              daysBefore,
-              reminderType,
-              channel: 'email',
-            });
+            await markSent(emailLogParams, notificationLogsCollection);
           }
         }
       }
@@ -277,6 +372,13 @@ const startNotificationScheduler = () => {
 };
 
 module.exports = {
+  TRIAL_ENDING_LEAD_DAYS,
+  buildDueReminderEvents,
+  buildNotificationLogDocId,
+  buildSubscriptionNotificationData,
+  getDaysUntilDate,
   sendDueSubscriptionNotifications,
+  shouldSendTrialEndingReminder,
   startNotificationScheduler,
+  startOfDay,
 };
