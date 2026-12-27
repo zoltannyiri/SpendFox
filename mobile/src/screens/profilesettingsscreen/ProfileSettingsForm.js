@@ -95,6 +95,7 @@ export default function ProfileSettingsForm() {
     mergeNotificationSettings()
   );
   const [payoutInfo, setPayoutInfo] = useState(() => ({ ...EMPTY_PAYOUT_INFO }));
+  const [monthlyBudget, setMonthlyBudget] = useState('');
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState('');
   const safeBottomInset = Math.max(insets.bottom, 20);
@@ -148,6 +149,13 @@ export default function ProfileSettingsForm() {
       ...EMPTY_PAYOUT_INFO,
       ...(profile?.payoutInfo || profile?.payout_info || {}),
     });
+    setMonthlyBudget(
+      profile?.monthly_budget_huf !== undefined &&
+        profile?.monthly_budget_huf !== null &&
+        Number(profile.monthly_budget_huf) > 0
+        ? String(Math.round(Number(profile.monthly_budget_huf)))
+        : ''
+    );
   };
 
   const updateFeedAutoShare = (field, value) => {
@@ -174,6 +182,24 @@ export default function ProfileSettingsForm() {
         return;
       }
 
+      const trimmedBudget = monthlyBudget.trim().replace(/\s+/g, '');
+      let normalizedMonthlyBudget = null;
+
+      if (trimmedBudget !== '') {
+        if (!/^\d+$/.test(trimmedBudget)) {
+          setErrorText('A havi költségkeretnek pozitív egész számnak kell lennie.');
+          return;
+        }
+
+        const parsedBudget = Number(trimmedBudget);
+        if (!Number.isFinite(parsedBudget) || parsedBudget < 0 || parsedBudget > 100000000) {
+          setErrorText('A havi költségkeretnek pozitív egész számnak kell lennie.');
+          return;
+        }
+
+        normalizedMonthlyBudget = parsedBudget > 0 ? Math.round(parsedBudget) : null;
+      }
+
       const trimmedUsername = username.trim();
       const usernameChanged =
         trimmedUsername.toLowerCase() !== String(initialUsername || '').trim().toLowerCase();
@@ -189,6 +215,7 @@ export default function ProfileSettingsForm() {
         profile_visibility: profileVisibility,
         notification_settings: notificationSettings,
         payoutInfo,
+        monthly_budget_huf: normalizedMonthlyBudget,
       };
 
       const response = await axios.patch('/profile', payload);
@@ -479,6 +506,33 @@ export default function ProfileSettingsForm() {
                 />
               ))}
             </View>
+          </View>
+
+          <View className="mt-6 rounded-[28px] bg-white p-4" style={cardShadow}>
+            <View className="flex-row items-center justify-between">
+              <Text className="text-base font-extrabold text-black">Havi költségkeret (Ft)</Text>
+              {monthlyBudget.trim().length > 0 ? (
+                <Pressable
+                  className="rounded-full bg-[#f3f5f8] px-3 py-1.5"
+                  onPress={() => setMonthlyBudget('')}
+                >
+                  <Text className="text-xs font-extrabold text-neutral-600">Kikapcsolás</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <Text className="mt-1 text-xs font-semibold leading-5 text-neutral-500">
+              Ha megadod, a főoldalon látod, hol jársz a havi keretedhez képest. Üresen hagyva kikapcsolható.
+            </Text>
+            <TextInput
+              className="mt-3 h-14 rounded-2xl bg-[#f7f8fa] px-4 text-base font-semibold text-black"
+              placeholder="25000"
+              placeholderTextColor="#9b9ba1"
+              keyboardType="number-pad"
+              value={monthlyBudget}
+              onChangeText={(text) => setMonthlyBudget(text.replace(/[^\d]/g, ''))}
+              onFocus={scrollToEndAfterKeyboard}
+              returnKeyType="done"
+            />
           </View>
 
           <View className="mt-6 rounded-[28px] bg-white p-4" style={cardShadow}>

@@ -5,6 +5,45 @@ const usersCollection = db.collection('users');
 const subscriptionsCollection = db.collection('subscriptions');
 const pushTokensCollection = db.collection('push_tokens');
 const profileVisibilityValues = new Set(['public', 'friends', 'private']);
+const MAX_MONTHLY_BUDGET_HUF = 100000000;
+
+const validateAndNormalizeMonthlyBudget = (rawValue) => {
+  if (rawValue === null || rawValue === undefined || rawValue === '') {
+    return { value: null, error: null };
+  }
+
+  if (
+    typeof rawValue === 'boolean' ||
+    (typeof rawValue !== 'number' && typeof rawValue !== 'string')
+  ) {
+    return {
+      value: null,
+      error: 'A havi költségkeretnek pozitív egész számnak kell lennie.',
+    };
+  }
+
+  const normalizedInput =
+    typeof rawValue === 'string' ? rawValue.trim().replace(/\s+/g, '') : rawValue;
+
+  if (normalizedInput === '') {
+    return { value: null, error: null };
+  }
+
+  const num = Number(normalizedInput);
+
+  if (!Number.isFinite(num) || num < 0 || num > MAX_MONTHLY_BUDGET_HUF) {
+    return {
+      value: null,
+      error: 'A havi költségkeretnek pozitív egész számnak kell lennie.',
+    };
+  }
+
+  if (num === 0) {
+    return { value: null, error: null };
+  }
+
+  return { value: Math.round(num), error: null };
+};
 
 const toNumericId = (value) => {
   const numericValue = Number(value);
@@ -229,6 +268,18 @@ const updateUserByUid = async (uid, payload) => {
       normalizedPayoutInfo = validatedPayout.data;
     }
 
+    let normalizedMonthlyBudget;
+
+    if (payload.monthly_budget_huf !== undefined) {
+      const validatedBudget = validateAndNormalizeMonthlyBudget(payload.monthly_budget_huf);
+
+      if (validatedBudget.error) {
+        return { data: null, error: { message: validatedBudget.error } };
+      }
+
+      normalizedMonthlyBudget = validatedBudget.value;
+    }
+
     const cleanPayload = Object.fromEntries(
       Object.entries({
         email: payload.email,
@@ -243,6 +294,7 @@ const updateUserByUid = async (uid, payload) => {
         profile_visibility: payload.profile_visibility,
         notification_settings: payload.notification_settings,
         payoutInfo: normalizedPayoutInfo,
+        monthly_budget_huf: normalizedMonthlyBudget,
         base_currency: payload.base_currency,
         onboarding_completed: payload.onboarding_completed,
         onboarding_completed_at:
@@ -343,4 +395,5 @@ module.exports = {
   ensureUsernameAvailable,
   normalizeUsername,
   validateUsername,
+  validateAndNormalizeMonthlyBudget,
 };

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -16,6 +16,8 @@ import { MMKV } from 'react-native-mmkv';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import OfflineStatusBanner from '../../components/layout/OfflineStatusBanner';
+import { getCachedSubscriptions, setCachedSubscriptions } from '../../utils/offlineCache';
 import {
   computeDashboardSummary,
   formatDateShort,
@@ -29,11 +31,20 @@ const storage = new MMKV();
 export default function ProfileScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [profile, setProfile] = useState(() => getStoredUser());
-  const [subscriptions, setSubscriptions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const initialUserRef = useRef(getStoredUser());
+  const initialCacheRef = useRef(getCachedSubscriptions(initialUserRef.current?.id));
+  const hasDataRef = useRef(Boolean(initialCacheRef.current));
+
+  const [profile, setProfile] = useState(() => initialUserRef.current);
+  const [subscriptions, setSubscriptions] = useState(() => initialCacheRef.current?.items || []);
+  const [loading, setLoading] = useState(!initialCacheRef.current);
+  const [initialLoading, setInitialLoading] = useState(!initialCacheRef.current);
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [cacheUpdatedAt, setCacheUpdatedAt] = useState(
+    () => initialCacheRef.current?.updatedAt || null
+  );
+  const [retryingOffline, setRetryingOffline] = useState(false);
 
   const loadProfileData = useCallback(async ({ silent = false } = {}) => {
     try {
@@ -53,10 +64,19 @@ export default function ProfileScreen() {
       const subscriptionsResponse = await axios.get('/subscriptions', {
         params: userId ? { userId } : undefined,
       });
+      const freshSubscriptions = subscriptionsResponse.data?.data || [];
 
-      setSubscriptions(subscriptionsResponse.data?.data || []);
+      hasDataRef.current = true;
+      setSubscriptions(freshSubscriptions);
+      setIsOffline(false);
+
+      const savedCache = setCachedSubscriptions(userId, freshSubscriptions);
+      setCacheUpdatedAt(savedCache?.updatedAt || new Date().toISOString());
     } catch (err) {
       console.log('Failed to load profile screen:', err?.response?.data || err?.message);
+      if (hasDataRef.current) {
+        setIsOffline(true);
+      }
     } finally {
       setLoading(false);
       setInitialLoading(false);
@@ -65,7 +85,7 @@ export default function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadProfileData();
+      loadProfileData({ silent: hasDataRef.current });
     }, [loadProfileData])
   );
 
@@ -75,6 +95,15 @@ export default function ProfileScreen() {
       await loadProfileData({ silent: true });
     } finally {
       setPullRefreshing(false);
+    }
+  }, [loadProfileData]);
+
+  const handleOfflineRetry = useCallback(async () => {
+    setRetryingOffline(true);
+    try {
+      await loadProfileData({ silent: true });
+    } finally {
+      setRetryingOffline(false);
     }
   }, [loadProfileData]);
 
@@ -169,6 +198,14 @@ export default function ProfileScreen() {
                 )}
               </View>
             </View>
+
+            <OfflineStatusBanner
+              visible={isOffline}
+              updatedAt={cacheUpdatedAt}
+              retrying={retryingOffline}
+              onRetry={handleOfflineRetry}
+              className="mt-4"
+            />
 
             <View className="mt-5 rounded-[30px] bg-[#0ca9f2] px-5 py-5" style={blueShadow}>
               <View className="flex-row items-start justify-between">

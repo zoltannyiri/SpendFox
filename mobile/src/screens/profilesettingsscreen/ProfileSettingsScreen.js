@@ -20,6 +20,7 @@ import BottomNavigation, { getBottomNavScrollPadding } from '../../components/la
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
 import { hasAnyPayoutInfo } from '../../utils/paymentHelpers';
+import { formatMoney } from '../../utils/subscriptionHelpers';
 
 const storage = new MMKV();
 const REMINDER_DAYS = [1, 2, 3, 5, 7];
@@ -285,7 +286,17 @@ export default function ProfileSettingsScreen() {
             </Pressable>
           </View>
 
-          <Section title="Fizetési adatok (megosztásokhoz)">
+          <Section title="Költségkeret és fizetés">
+            <SettingActionRow
+              icon={<BudgetIcon />}
+              label="Havi költségkeret"
+              description={
+                profile?.monthly_budget_huf
+                  ? formatMoney(profile.monthly_budget_huf)
+                  : 'Nincs beállítva'
+              }
+              onPress={() => navigation.navigate('ProfileSettingsForm')}
+            />
             <SettingActionRow
               icon={<WalletIcon />}
               label="Revolut, Wise és bankszámla"
@@ -568,12 +579,16 @@ function BackIcon() {
   );
 }
 
-function MoreIcon() {
+function BudgetIcon() {
   return (
-    <SvgIcon size={18}>
-      <Circle cx="5" cy="12" r="1.5" fill="#111" />
-      <Circle cx="12" cy="12" r="1.5" fill="#111" />
-      <Circle cx="19" cy="12" r="1.5" fill="#111" />
+    <SvgIcon>
+      <Circle cx="12" cy="12" r="8" stroke="#111" strokeWidth="1.7" />
+      <Path
+        d="M12 8v8M9.5 10.5c0-1 1.1-1.5 2.5-1.5s2.5.6 2.5 1.5-1 1.4-2.5 1.5c-1.5.1-2.5.6-2.5 1.5s1.1 1.5 2.5 1.5 2.5-.6 2.5-1.5"
+        stroke="#111"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
     </SvgIcon>
   );
 }

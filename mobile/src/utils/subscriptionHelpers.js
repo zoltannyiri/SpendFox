@@ -448,6 +448,38 @@ export function computePriceHistoryStats(priceHistory = []) {
   };
 }
 
+export function computeBudgetProgress(netMonthlyTotal, monthlyBudgetHuf) {
+  const numericBudget = Number(monthlyBudgetHuf);
+
+  if (!monthlyBudgetHuf || !Number.isFinite(numericBudget) || numericBudget <= 0) {
+    return null;
+  }
+
+  const budgetHuf = Math.round(numericBudget);
+  const spentHuf = Math.max(Math.round(Number(netMonthlyTotal) || 0), 0);
+  const rawPercent = Math.round((spentHuf / budgetHuf) * 100);
+  const clampedPercent = Math.min(Math.max(rawPercent, 0), 100);
+  const remainingHuf = Math.max(budgetHuf - spentHuf, 0);
+  const overByHuf = Math.max(spentHuf - budgetHuf, 0);
+
+  let status = 'ok';
+  if (spentHuf > budgetHuf) {
+    status = 'exceeded';
+  } else if (rawPercent >= 80) {
+    status = 'warning';
+  }
+
+  return {
+    budgetHuf,
+    spentHuf,
+    rawPercent,
+    clampedPercent,
+    remainingHuf,
+    overByHuf,
+    status,
+  };
+}
+
 export function getCategoryLabel(code) {
   return CATEGORY_META[code]?.label || code || 'Egyéb';
 }

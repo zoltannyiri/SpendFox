@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,9 +18,11 @@ import { MMKV } from 'react-native-mmkv';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import OfflineStatusBanner from '../../components/layout/OfflineStatusBanner';
 import SpendingHeroCard from '../../components/home/SpendingHeroCard';
 import { APP_VERSION } from '../../config/appVersion';
 import { downloadAndInstallUpdate, resolveUpdateUrl } from '../../services/appUpdate/ApkUpdateService';
+import { getCachedSubscriptions, setCachedSubscriptions } from '../../utils/offlineCache';
 import {
   CATEGORY_META,
   computeDashboardSummary,
@@ -40,12 +42,21 @@ const storage = new MMKV();
 export default function HomeScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [profile, setProfile] = useState(() => getStoredUser());
-  const [subscriptions, setSubscriptions] = useState([]);
+  const initialUserRef = useRef(getStoredUser());
+  const initialCacheRef = useRef(getCachedSubscriptions(initialUserRef.current?.id));
+  const hasDataRef = useRef(Boolean(initialCacheRef.current));
+
+  const [profile, setProfile] = useState(() => initialUserRef.current);
+  const [subscriptions, setSubscriptions] = useState(() => initialCacheRef.current?.items || []);
   const [appUpdate, setAppUpdate] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCacheRef.current);
+  const [initialLoading, setInitialLoading] = useState(!initialCacheRef.current);
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [cacheUpdatedAt, setCacheUpdatedAt] = useState(
+    () => initialCacheRef.current?.updatedAt || null
+  );
+  const [retryingOffline, setRetryingOffline] = useState(false);
 
   const loadDashboard = useCallback(async ({ silent = false } = {}) => {
     try {
@@ -65,21 +76,37 @@ export default function HomeScreen() {
       const subscriptionsResponse = await axios.get('/subscriptions', {
         params: userId ? { userId } : undefined,
       });
+      const freshSubscriptions = subscriptionsResponse.data?.data || [];
 
-      setSubscriptions(subscriptionsResponse.data?.data || []);
+      hasDataRef.current = true;
+      setSubscriptions(freshSubscriptions);
+      setIsOffline(false);
+
+      const savedCache = setCachedSubscriptions(userId, freshSubscriptions);
+      setCacheUpdatedAt(savedCache?.updatedAt || new Date().toISOString());
 
       if (Platform.OS === 'android') {
-        const versionResponse = await axios.get('/app-version/android', {
-          params: {
-            versionCode: APP_VERSION.androidVersionCode,
-          },
-        });
-        const updateInfo = versionResponse.data?.data;
+        try {
+          const versionResponse = await axios.get('/app-version/android', {
+            params: {
+              versionCode: APP_VERSION.androidVersionCode,
+            },
+          });
+          const updateInfo = versionResponse.data?.data;
 
-        setAppUpdate(updateInfo?.updateAvailable ? updateInfo : null);
+          setAppUpdate(updateInfo?.updateAvailable ? updateInfo : null);
+        } catch (versionErr) {
+          console.log(
+            'Failed to check app version:',
+            versionErr?.response?.data || versionErr?.message
+          );
+        }
       }
     } catch (err) {
       console.log('Failed to load home dashboard:', err?.response?.data || err?.message);
+      if (hasDataRef.current) {
+        setIsOffline(true);
+      }
     } finally {
       setLoading(false);
       setInitialLoading(false);
@@ -88,7 +115,7 @@ export default function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadDashboard();
+      loadDashboard({ silent: hasDataRef.current });
     }, [loadDashboard])
   );
 
@@ -98,6 +125,15 @@ export default function HomeScreen() {
       await loadDashboard({ silent: true });
     } finally {
       setPullRefreshing(false);
+    }
+  }, [loadDashboard]);
+
+  const handleOfflineRetry = useCallback(async () => {
+    setRetryingOffline(true);
+    try {
+      await loadDashboard({ silent: true });
+    } finally {
+      setRetryingOffline(false);
     }
   }, [loadDashboard]);
 
@@ -203,7 +239,20 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            <SpendingHeroCard summary={summary} nextAction={nextAction} />
+            <OfflineStatusBanner
+              visible={isOffline}
+              updatedAt={cacheUpdatedAt}
+              retrying={retryingOffline}
+              onRetry={handleOfflineRetry}
+              className="mt-4"
+            />
+
+            <SpendingHeroCard
+              summary={summary}
+              nextAction={nextAction}
+              monthlyBudgetHuf={profile?.monthly_budget_huf}
+              onPressBudget={() => navigation.navigate('ProfileSettingsForm')}
+            />
 
             <DashboardCategoryBreakdown
               categories={summary.categoryTotals}

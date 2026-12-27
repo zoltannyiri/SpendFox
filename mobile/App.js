@@ -30,6 +30,7 @@ import ProfileSettingsScreen from './src/screens/profilesettingsscreen/ProfileSe
 import ProfileSettingsForm from './src/screens/profilesettingsscreen/ProfileSettingsForm';
 import { setupPushListeners, syncPushTokenVersion } from './src/services/push/PushTokenService';
 import InAppNotificationBanner from './src/components/notification/InAppNotificationBanner';
+import { clearOfflineCache } from './src/utils/offlineCache';
 
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -433,6 +434,7 @@ class App extends Component {
   // };
 
   logout = () => {
+    clearOfflineCache();
     storage.delete('userToken');
     storage.delete('refreshToken');
     storage.delete('tokenExpiresAt');

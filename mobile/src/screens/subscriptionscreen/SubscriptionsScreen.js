@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -17,6 +17,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import OfflineStatusBanner from '../../components/layout/OfflineStatusBanner';
+import {
+  getCachedSubscriptionsListPage,
+  setCachedSubscriptionsListPage,
+} from '../../utils/offlineCache';
 import {
   computeDashboardSummary,
   formatDateIso,
@@ -68,15 +73,23 @@ const BILLING_CYCLE_OPTIONS = [
 
 export default function SubscriptionsScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const [subscriptions, setSubscriptions] = useState([]);
+  const initialCacheRef = useRef(getCachedSubscriptionsListPage(getStoredUserIdSync()));
+  const hasDataRef = useRef(Boolean(initialCacheRef.current));
+
+  const [subscriptions, setSubscriptions] = useState(() => initialCacheRef.current?.items || []);
   const [categories, setCategories] = useState(FALLBACK_CATEGORIES);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCacheRef.current);
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextCursor, setNextCursor] = useState(null);
   const [hasMore, setHasMore] = useState(false);
-  const [summary, setSummary] = useState(null);
+  const [summary, setSummary] = useState(() => initialCacheRef.current?.summary || null);
   const [errorText, setErrorText] = useState('');
+  const [isOffline, setIsOffline] = useState(false);
+  const [cacheUpdatedAt, setCacheUpdatedAt] = useState(
+    () => initialCacheRef.current?.updatedAt || null
+  );
+  const [retryingOffline, setRetryingOffline] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [debouncedSearchText, setDebouncedSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState('active');
@@ -162,6 +175,8 @@ export default function SubscriptionsScreen({ navigation }) {
 
       const nextItems = response.data?.data || [];
 
+      hasDataRef.current = true;
+      setIsOffline(false);
       setSubscriptions((currentItems) =>
         append ? [...currentItems, ...nextItems] : nextItems
       );
@@ -171,9 +186,27 @@ export default function SubscriptionsScreen({ navigation }) {
       if (!append && response.data?.summary) {
         setSummary(response.data.summary);
       }
+
+      const isDefaultActiveView =
+        !append &&
+        statusFilter === 'active' &&
+        categoryFilter === 'all' &&
+        billingCycleFilter === 'all' &&
+        !debouncedSearchText;
+
+      if (isDefaultActiveView && userId) {
+        const saved = setCachedSubscriptionsListPage(
+          userId,
+          nextItems,
+          response.data?.summary || null
+        );
+        setCacheUpdatedAt(saved?.updatedAt || new Date().toISOString());
+      }
     } catch (err) {
       console.log('Failed to load subscriptions:', err?.response?.data || err?.message);
-      if (!silent) {
+      if (hasDataRef.current) {
+        setIsOffline(true);
+      } else if (!silent) {
         setErrorText('Nem sikerült betölteni az előfizetéseket.');
       }
     } finally {
@@ -210,8 +243,14 @@ export default function SubscriptionsScreen({ navigation }) {
 
   useFocusEffect(
     useCallback(() => {
-      loadSubscriptions();
-    }, [loadSubscriptions])
+      const isDefaultActiveView =
+        statusFilter === 'active' &&
+        categoryFilter === 'all' &&
+        billingCycleFilter === 'all' &&
+        !debouncedSearchText;
+
+      loadSubscriptions({ silent: hasDataRef.current && isDefaultActiveView });
+    }, [billingCycleFilter, categoryFilter, debouncedSearchText, loadSubscriptions, statusFilter])
   );
 
   const handlePullRefresh = useCallback(async () => {
@@ -220,6 +259,15 @@ export default function SubscriptionsScreen({ navigation }) {
       await loadSubscriptions({ cursor: null, append: false, silent: true });
     } finally {
       setPullRefreshing(false);
+    }
+  }, [loadSubscriptions]);
+
+  const handleOfflineRetry = useCallback(async () => {
+    setRetryingOffline(true);
+    try {
+      await loadSubscriptions({ cursor: null, append: false, silent: true });
+    } finally {
+      setRetryingOffline(false);
     }
   }, [loadSubscriptions]);
 
@@ -285,6 +333,14 @@ export default function SubscriptionsScreen({ navigation }) {
               <SummaryPill label="Következő" value={nextBillingLabel} />
             </View>
           </View>
+
+          <OfflineStatusBanner
+            visible={isOffline}
+            updatedAt={cacheUpdatedAt}
+            retrying={retryingOffline}
+            onRetry={handleOfflineRetry}
+            className="mt-4"
+          />
 
           <FilterPanel
             searchText={searchText}
@@ -637,19 +693,25 @@ function getNextBillingLabel(items) {
   return dates[0] ? formatDateShort(dates[0]) : '-';
 }
 
-async function getStoredUserId() {
+function getStoredUserIdSync() {
   const storedUser = storage.getString('appUser');
 
-  if (storedUser) {
-    try {
-      const user = JSON.parse(storedUser);
+  if (!storedUser) {
+    return null;
+  }
 
-      if (user?.id) {
-        return user.id;
-      }
-    } catch (err) {
-      console.log('Failed to parse stored user:', err?.message);
-    }
+  try {
+    return JSON.parse(storedUser)?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+async function getStoredUserId() {
+  const cachedId = getStoredUserIdSync();
+
+  if (cachedId) {
+    return cachedId;
   }
 
   const profileResponse = await axios.get('/profile');

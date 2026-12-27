@@ -1,4 +1,9 @@
-const { getUserByUid, updateUserByUid, deleteUserById } = require('../services/userService');
+const {
+  getUserByUid,
+  updateUserByUid,
+  deleteUserById,
+  validateAndNormalizeMonthlyBudget,
+} = require('../services/userService');
 const { sanitizePayoutInfo } = require('../utils/payoutInfo');
 
 const getProfile = async (req, res) => {
@@ -36,7 +41,26 @@ const updateProfile = async (req, res) => {
       profile_visibility,
       notification_settings,
       payoutInfo,
+      monthly_budget_huf,
+      monthlyBudgetHuf,
     } = req.body;
+
+    const hasBudgetInput =
+      Object.prototype.hasOwnProperty.call(req.body, 'monthly_budget_huf') ||
+      Object.prototype.hasOwnProperty.call(req.body, 'monthlyBudgetHuf');
+    let normalizedMonthlyBudget;
+
+    if (hasBudgetInput) {
+      const rawBudget =
+        monthly_budget_huf !== undefined ? monthly_budget_huf : monthlyBudgetHuf;
+      const budgetValidation = validateAndNormalizeMonthlyBudget(rawBudget);
+
+      if (budgetValidation.error) {
+        return res.status(400).json({ error: budgetValidation.error });
+      }
+
+      normalizedMonthlyBudget = budgetValidation.value;
+    }
 
     const payload = {
       email,
@@ -50,6 +74,7 @@ const updateProfile = async (req, res) => {
       profile_visibility,
       notification_settings,
       payoutInfo,
+      ...(hasBudgetInput ? { monthly_budget_huf: normalizedMonthlyBudget } : {}),
     };
 
     const { data, error } = await updateUserByUid(uid, payload);
@@ -173,4 +198,5 @@ module.exports = {
   updatePayoutInfo,
   completeOnboarding,
   deleteProfile,
+  validateAndNormalizeMonthlyBudget,
 };

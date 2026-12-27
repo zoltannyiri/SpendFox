@@ -1,12 +1,22 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { formatDateShort, formatMoney } from '../../utils/subscriptionHelpers';
+import {
+  computeBudgetProgress,
+  formatDateShort,
+  formatMoney,
+} from '../../utils/subscriptionHelpers';
 
-export default function SpendingHeroCard({ summary, nextAction }) {
+export default function SpendingHeroCard({
+  summary,
+  nextAction,
+  monthlyBudgetHuf = null,
+  onPressBudget = null,
+}) {
   const hasShared = Boolean(summary?.hasSharedSubscriptions);
   const incomingMonthly = Number(summary?.incomingMonthlyTotal) || 0;
   const sharedSavingsYearly = Number(summary?.sharedSavingsYearly) || 0;
+  const budgetProgress = computeBudgetProgress(summary?.netMonthlyTotal, monthlyBudgetHuf);
 
   return (
     <View className="mt-5 rounded-[30px] bg-[#0ca9f2] px-5 py-5" style={blueShadow}>
@@ -62,8 +72,68 @@ export default function SpendingHeroCard({ summary, nextAction }) {
           />
         )}
       </View>
+
+      {budgetProgress ? (
+        <BudgetProgressBlock progress={budgetProgress} onPress={onPressBudget} />
+      ) : null}
     </View>
   );
+}
+
+function BudgetProgressBlock({ progress, onPress }) {
+  const isExceeded = progress.status === 'exceeded';
+  const isWarning = progress.status === 'warning';
+
+  const badgeClass = isExceeded
+    ? 'bg-red-100'
+    : isWarning
+      ? 'bg-amber-100'
+      : 'bg-white/20';
+  const badgeTextClass = isExceeded
+    ? 'text-red-700'
+    : isWarning
+      ? 'text-amber-800'
+      : 'text-white';
+  const barColor = isExceeded ? '#f87171' : isWarning ? '#fbbf24' : '#ffffff';
+
+  const content = (
+    <View className="mt-4 rounded-2xl bg-white/15 px-4 py-3">
+      <View className="flex-row items-center justify-between">
+        <Text className="text-xs font-extrabold text-white">Havi keret</Text>
+        <View className={`rounded-full px-2.5 py-0.5 ${badgeClass}`}>
+          <Text className={`text-[11px] font-extrabold ${badgeTextClass}`}>
+            {progress.rawPercent}%
+          </Text>
+        </View>
+      </View>
+
+      <View className="mt-2.5 h-2.5 overflow-hidden rounded-full bg-white/20">
+        <View
+          className="h-2.5 rounded-full"
+          style={{
+            width: `${Math.max(progress.clampedPercent, progress.spentHuf > 0 ? 4 : 0)}%`,
+            backgroundColor: barColor,
+          }}
+        />
+      </View>
+
+      <Text className="mt-2 text-[11px] font-semibold text-white/90">
+        {isExceeded
+          ? `Túllépés: +${formatMoney(progress.overByHuf)} · Keret: ${formatMoney(progress.budgetHuf)}`
+          : `Még ${formatMoney(progress.remainingHuf)} maradt a(z) ${formatMoney(progress.budgetHuf)} keretből`}
+      </Text>
+    </View>
+  );
+
+  if (onPress) {
+    return (
+      <Pressable style={({ pressed }) => [pressed && { opacity: 0.88 }]} onPress={onPress}>
+        {content}
+      </Pressable>
+    );
+  }
+
+  return content;
 }
 
 function SummaryPill({ label, value }) {

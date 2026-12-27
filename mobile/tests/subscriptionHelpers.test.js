@@ -1,4 +1,5 @@
 import {
+  computeBudgetProgress,
   computeDashboardSummary,
   computePriceHistoryStats,
   formatDateIso,
@@ -267,6 +268,50 @@ describe('subscriptionHelpers', () => {
 
       expect(stats.percentChange).toBe(-15);
       expect(stats.diffHuf).toBe(-600);
+    });
+  });
+
+  describe('computeBudgetProgress', () => {
+    test('returns null when monthly budget is unset, zero, or negative', () => {
+      expect(computeBudgetProgress(12000, null)).toBeNull();
+      expect(computeBudgetProgress(12000, undefined)).toBeNull();
+      expect(computeBudgetProgress(12000, 0)).toBeNull();
+      expect(computeBudgetProgress(12000, -5000)).toBeNull();
+    });
+
+    test('computes ok (<80%), warning (80-100%), and exceeded (>100%) budget states accurately', () => {
+      const ok = computeBudgetProgress(10000, 20000);
+      expect(ok).toEqual({
+        budgetHuf: 20000,
+        spentHuf: 10000,
+        rawPercent: 50,
+        clampedPercent: 50,
+        remainingHuf: 10000,
+        overByHuf: 0,
+        status: 'ok',
+      });
+
+      const warning = computeBudgetProgress(17000, 20000);
+      expect(warning).toEqual({
+        budgetHuf: 20000,
+        spentHuf: 17000,
+        rawPercent: 85,
+        clampedPercent: 85,
+        remainingHuf: 3000,
+        overByHuf: 0,
+        status: 'warning',
+      });
+
+      const exceeded = computeBudgetProgress(24000, 20000);
+      expect(exceeded).toEqual({
+        budgetHuf: 20000,
+        spentHuf: 24000,
+        rawPercent: 120,
+        clampedPercent: 100,
+        remainingHuf: 0,
+        overByHuf: 4000,
+        status: 'exceeded',
+      });
     });
   });
 

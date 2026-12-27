@@ -16,6 +16,8 @@ import { MMKV } from 'react-native-mmkv';
 import CurvedHeader, { HeaderIconButton } from '../../components/layout/CurvedHeader';
 import BottomNavigation, { getBottomNavScrollPadding } from '../../components/layout/BottomNavigation';
 import AnimatedScreen from '../../components/layout/AnimatedScreen';
+import OfflineStatusBanner from '../../components/layout/OfflineStatusBanner';
+import { getCachedSubscriptions, setCachedSubscriptions } from '../../utils/offlineCache';
 import {
   WEEKDAY_LABELS_HU,
   formatMonthYearHu,
@@ -40,15 +42,25 @@ export default function BillingCalendarScreen() {
   const route = useRoute();
   const insets = useSafeAreaInsets();
 
-  const initialSubscriptions = route.params?.subscriptions;
-  const hasInitialDataRef = useRef(Array.isArray(initialSubscriptions));
+  const initialParamSubscriptions = route.params?.subscriptions;
+  const hasParamSubscriptions = Array.isArray(initialParamSubscriptions);
+  const initialCacheRef = useRef(
+    hasParamSubscriptions ? null : getCachedSubscriptions(getStoredUserId())
+  );
+  const initialSubscriptions = hasParamSubscriptions
+    ? initialParamSubscriptions
+    : initialCacheRef.current?.items || [];
+  const hasInitialDataRef = useRef(hasParamSubscriptions || Boolean(initialCacheRef.current));
 
   const today = useMemo(() => startOfDay(new Date()), []);
-  const [subscriptions, setSubscriptions] = useState(
-    () => (Array.isArray(initialSubscriptions) ? initialSubscriptions : [])
-  );
-  const [initialLoading, setInitialLoading] = useState(!Array.isArray(initialSubscriptions));
+  const [subscriptions, setSubscriptions] = useState(() => initialSubscriptions);
+  const [initialLoading, setInitialLoading] = useState(!hasInitialDataRef.current);
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [cacheUpdatedAt, setCacheUpdatedAt] = useState(
+    () => initialCacheRef.current?.updatedAt || null
+  );
+  const [retryingOffline, setRetryingOffline] = useState(false);
   const [errorText, setErrorText] = useState('');
 
   const [viewedMonth, setViewedMonth] = useState(() => ({
@@ -72,9 +84,15 @@ export default function BillingCalendarScreen() {
 
       hasInitialDataRef.current = true;
       setSubscriptions(nextItems);
+      setIsOffline(false);
+
+      const saved = setCachedSubscriptions(userId, nextItems);
+      setCacheUpdatedAt(saved?.updatedAt || new Date().toISOString());
     } catch (err) {
       console.log('Failed to load billing calendar:', err?.response?.data || err?.message);
-      if (!hasInitialDataRef.current) {
+      if (hasInitialDataRef.current) {
+        setIsOffline(true);
+      } else {
         setErrorText('Nem sikerült betölteni a fizetési naptárat.');
       }
     } finally {
@@ -94,6 +112,15 @@ export default function BillingCalendarScreen() {
       await loadSubscriptions({ silent: true });
     } finally {
       setPullRefreshing(false);
+    }
+  }, [loadSubscriptions]);
+
+  const handleOfflineRetry = useCallback(async () => {
+    setRetryingOffline(true);
+    try {
+      await loadSubscriptions({ silent: true });
+    } finally {
+      setRetryingOffline(false);
     }
   }, [loadSubscriptions]);
 
@@ -237,6 +264,14 @@ export default function BillingCalendarScreen() {
           </View>
         ) : (
           <AnimatedScreen className="-mt-16 px-5">
+            <OfflineStatusBanner
+              visible={isOffline}
+              updatedAt={cacheUpdatedAt}
+              retrying={retryingOffline}
+              onRetry={handleOfflineRetry}
+              className="mb-4"
+            />
+
             {/* 1. Havi összegző kártya */}
             <View className="rounded-[30px] bg-[#0ca9f2] px-5 py-5" style={blueShadow}>
               <View className="flex-row items-center justify-between">
